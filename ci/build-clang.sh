@@ -47,7 +47,8 @@ do
 
 	cmake_ -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE
 	coverage_reset $BUILD_DIR/$target
-	cmake --build $BUILD_DIR/$target --target all --target check --target package
+	# Tests that create windows need a display
+	xwfb_run cmake --build $BUILD_DIR/$target --target all --target check --target package
 
 	python3 tests/check_dynamic_linkage.py --objdump="${target%%clang}objdump" --validate $BUILD_DIR/$target/bin/*.dll $BUILD_DIR/$target/bin/*.exe
 
