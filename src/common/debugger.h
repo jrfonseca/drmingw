@@ -40,6 +40,13 @@ EXTERN_C BOOL
 ObtainSeDebugPrivilege(void);
 EXTERN_C BOOL
 DebugMainLoop(void);
+
+// Called once every known debuggee has exited, to tell whether any other
+// process is yet to be reported (e.g., one spawned just before its parent
+// exited), in which case DebugMainLoop keeps waiting for debug events.
+typedef BOOL (*PendingProcessesCallback)(void);
+EXTERN_C void
+DebugSetPendingProcessesCallback(PendingProcessesCallback cb);
 EXTERN_C BOOL
 TrapThread(DWORD dwProcessId, DWORD dwThreadId);
 

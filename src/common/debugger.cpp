@@ -626,11 +626,22 @@ isAbnormalExitCode(DWORD dwExitCode)
 }
 
 
+static PendingProcessesCallback g_pfnPendingProcesses = nullptr;
+
+
+void
+DebugSetPendingProcessesCallback(PendingProcessesCallback cb)
+{
+    g_pfnPendingProcesses = cb;
+}
+
+
 BOOL
 DebugMainLoop(void)
 {
     BOOL fFinished = FALSE;
     BOOL fTerminating = FALSE;
+    BOOL fDraining = FALSE; // Every known debuggee exited
 
     while (!fFinished) {
         DEBUG_EVENT DebugEvent;                // debugging event information
@@ -638,9 +649,20 @@ DebugMainLoop(void)
         PPROCESS_INFO pProcessInfo;
         PTHREAD_INFO pThreadInfo;
 
-        // Wait for a debugging event to occur. The second parameter indicates
-        // that the function does not return until a debugging event occurs.
-        if (!WaitForDebugEvent(&DebugEvent, INFINITE)) {
+        // Wait for a debugging event to occur.  Once every known debuggee
+        // exited, only wait briefly, as long as other processes are pending.
+        DWORD dwTimeout = INFINITE;
+        if (fDraining) {
+            if (!g_pfnPendingProcesses()) {
+                break;
+            }
+            dwTimeout = 100;
+        }
+        if (!WaitForDebugEvent(&DebugEvent, dwTimeout)) {
+            if (fDraining && GetLastError() == ERROR_SEM_TIMEOUT) {
+                continue;
+            }
+
             OutputDebug("WaitForDebugEvent: 0x%08lx", GetLastError());
 
             return FALSE;
@@ -813,6 +835,8 @@ DebugMainLoop(void)
         case CREATE_PROCESS_DEBUG_EVENT: {
             HANDLE hFile = DebugEvent.u.CreateProcessInfo.hFile;
 
+            fDraining = FALSE;
+
             wchar_t szImageName[MAX_PATH];
             wchar_t *lpImageName = nullptr;
             if (hFile && GetFileNameFromHandle(hFile, szImageName, _countof(szImageName))) {
@@ -905,7 +929,11 @@ DebugMainLoop(void)
             pProcessInfo = nullptr;
 
             if (g_Processes.empty()) {
-                fFinished = TRUE;
+                if (g_pfnPendingProcesses) {
+                    fDraining = TRUE;
+                } else {
+                    fFinished = TRUE;
+                }
             }
 
             break;

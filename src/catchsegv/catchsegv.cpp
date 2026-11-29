@@ -83,6 +83,43 @@ TerminateProcessById(DWORD dwProcessId)
 }
 
 
+// A process spawned by a debuggee is debugged too, but the debugger only
+// learns of it once it starts running, which can be after its parent exited.
+// So tell whether any process in the job is still being debugged.
+static BOOL
+HasPendingProcesses(void)
+{
+    union {
+        JOBOBJECT_BASIC_PROCESS_ID_LIST List;
+        BYTE Buffer[sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + 255 * sizeof(ULONG_PTR)];
+    } u;
+    // When there are more processes than fit, the list is still filled.
+    if (!QueryInformationJobObject(g_hJob, JobObjectBasicProcessIdList, &u, sizeof u, NULL) &&
+        GetLastError() != ERROR_MORE_DATA) {
+        return FALSE;
+    }
+
+    for (DWORD i = 0; i < u.List.NumberOfProcessIdsInList; ++i) {
+        DWORD dwProcessId = (DWORD)u.List.ProcessIdList[i];
+        HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, dwProcessId);
+        if (!hProcess) {
+            continue;
+        }
+        BOOL bDebugged = FALSE;
+        if (WaitForSingleObject(hProcess, 0) == WAIT_TIMEOUT &&
+            !CheckRemoteDebuggerPresent(hProcess, &bDebugged)) {
+            bDebugged = FALSE;
+        }
+        CloseHandle(hProcess);
+        if (bDebugged) {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+
 /*
  * Periodically scans the desktop for modal dialog windows.
  *
@@ -417,6 +454,9 @@ wmain(int argc, wchar_t **argv)
         }
         CloseHandle(g_hJob);
         g_hJob = NULL;
+    }
+    if (g_hJob) {
+        DebugSetPendingProcessesCallback(HasPendingProcesses);
     }
 
     ResumeThread(ProcessInformation.hThread);
