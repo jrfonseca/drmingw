@@ -51,10 +51,14 @@
 
 #define TIMEOUT_MS 60000
 
+// How long to wait for a dialog to go away, before pressing OK again.  Under
+// Wine, dialogs take about 2 seconds to go away.
+#define ATTEMPT_TIMEOUT_MS 5000
+
 // The Save As test has been flaky on native Windows, where the Vista style
 // dialog sometimes ignores the file name or OK, so it's disabled until proven
 // solid.
-#define TEST_SAVE_AS 0
+#define TEST_SAVE_AS 1
 
 
 /*
@@ -165,6 +169,7 @@ findChildProcess(DWORD dwParentProcessId, const wchar_t *szExeFile)
 struct FindWindowData {
     DWORD dwProcessId;
     const wchar_t *szClassName;
+    const wchar_t *szTitlePrefix; // optional
     HWND hWnd;
 };
 
@@ -179,22 +184,28 @@ findWindowProc(HWND hWnd, LPARAM lParam)
         wchar_t szClassName[256];
         if (GetClassNameW(hWnd, szClassName, _countof(szClassName)) &&
             wcscmp(szClassName, pData->szClassName) == 0) {
-            pData->hWnd = hWnd;
-            return FALSE;
+            wchar_t szTitle[256] = L"";
+            GetWindowTextW(hWnd, szTitle, _countof(szTitle));
+            if (!pData->szTitlePrefix ||
+                wcsncmp(szTitle, pData->szTitlePrefix, wcslen(pData->szTitlePrefix)) == 0) {
+                pData->hWnd = hWnd;
+                return FALSE;
+            }
         }
     }
     return TRUE;
 }
 
 
-// Find a top-level window of the given process and class, waiting for it to
-// appear.
+// Find a top-level window of the given process and class, and optionally
+// title prefix, waiting for it to appear.
 static HWND
-waitForWindow(DWORD dwProcessId, const wchar_t *szClassName)
+waitForWindow(DWORD dwProcessId, const wchar_t *szClassName,
+              const wchar_t *szTitlePrefix = NULL)
 {
     DWORD dwStart = GetTickCount();
     do {
-        FindWindowData data = {dwProcessId, szClassName, NULL};
+        FindWindowData data = {dwProcessId, szClassName, szTitlePrefix, NULL};
         EnumWindows(findWindowProc, reinterpret_cast<LPARAM>(&data));
         if (data.hWnd) {
             return data.hWnd;
@@ -424,15 +435,40 @@ saveAs(DWORD dwProcessId, HWND hWnd, const wchar_t *szFileName)
         return false;
     }
 
-    DWORD_PTR dwResult;
-    SendMessageTimeoutW(hFileName, WM_SETTEXT, 0, (LPARAM)szFileName, SMTO_ABORTIFHUNG,
-                        TIMEOUT_MS, &dwResult);
-    PostMessageW(hDlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
-                 (LPARAM)GetDlgItem(hDlg, IDOK));
+    // The new style dialog may still be initializing, and reset the file name
+    // box meanwhile, in which case pressing OK does nothing.  So keep setting
+    // the file name and pressing OK until the dialog goes away.
+    bool ok = false;
+    unsigned attempts = 0;
+    std::wstring fileNameText;
+    dwStart = GetTickCount();
+    do {
+        ++attempts;
+        HWND hCurrent = findFileNameBox(hDlg);
+        if (hCurrent) {
+            hFileName = hCurrent;
+        }
+        DWORD_PTR dwResult;
+        SendMessageTimeoutW(hFileName, WM_SETTEXT, 0, (LPARAM)szFileName, SMTO_ABORTIFHUNG,
+                            TIMEOUT_MS, &dwResult);
+        fileNameText = getWindowText(hFileName);
+        PostMessageW(hDlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
+                     (LPARAM)GetDlgItem(hDlg, IDOK));
 
-    bool ok = waitForWindowGone(hDlg);
-    test_line(ok, "save as dialog dismissed");
+        DWORD dwAttemptStart = GetTickCount();
+        while (IsWindow(hDlg) && GetTickCount() - dwAttemptStart < ATTEMPT_TIMEOUT_MS) {
+            Sleep(100);
+        }
+        ok = !IsWindow(hDlg);
+    } while (!ok && GetTickCount() - dwStart < TIMEOUT_MS);
+    test_line(ok, "save as dialog dismissed (%u attempts)", attempts);
     if (!ok) {
+        test_diagnostic("file name box text: \"%ls\"", fileNameText.c_str());
+        test_diagnostic("save as dialog windows:");
+        dumpWindowTree(hDlg, 1);
+        // Don't leave the dialog behind, as it would be mistaken for others
+        PostMessageW(hDlg, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), 0);
+        waitForWindowGone(hDlg);
         return false;
     }
 
@@ -574,13 +610,27 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess)
         test_diagnostic("skipping Save As, as it is flaky");
     }
 
-    // Help > About, which is modal so must be posted rather than sent
+    // Help > About, which is modal so must be posted rather than sent.  Match
+    // the title too, so that a dialog left behind (e.g., by a failed Save As)
+    // isn't mistaken for it.
     PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_HELP_ABOUT, 0), 0);
-    HWND hAbout = waitForWindow(dwDrMingwProcessId, L"#32770");
+    HWND hAbout = waitForWindow(dwDrMingwProcessId, L"#32770", L"About");
     test_line(hAbout != NULL, "about dialog");
     if (hAbout) {
-        PostMessageW(hAbout, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
-        test_line(waitForWindowGone(hAbout), "about dialog dismissed");
+        // Keep pressing OK, in case the dialog isn't ready to process it yet
+        bool ok = false;
+        unsigned attempts = 0;
+        DWORD dwStart = GetTickCount();
+        do {
+            ++attempts;
+            PostMessageW(hAbout, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
+            DWORD dwAttemptStart = GetTickCount();
+            while (IsWindow(hAbout) && GetTickCount() - dwAttemptStart < ATTEMPT_TIMEOUT_MS) {
+                Sleep(100);
+            }
+            ok = !IsWindow(hAbout);
+        } while (!ok && GetTickCount() - dwStart < TIMEOUT_MS);
+        test_line(ok, "about dialog dismissed (%u attempts)", attempts);
     }
 
     // File > Exit
