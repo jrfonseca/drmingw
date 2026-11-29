@@ -895,12 +895,14 @@ DebugMainLoop(void)
                 writeDump(DebugEvent.dwProcessId, pProcessInfo, nullptr);
             }
 
-            // Remove the process from the process list
-            g_Processes.erase(DebugEvent.dwProcessId);
-
             if (!SymCleanup(pProcessInfo->hProcess)) {
                 OutputDebug("SymCleanup failed with 0x%08lx\n", GetLastError());
             }
+
+            // Remove the process from the process list, which invalidates
+            // pProcessInfo
+            g_Processes.erase(DebugEvent.dwProcessId);
+            pProcessInfo = nullptr;
 
             if (g_Processes.empty()) {
                 fFinished = TRUE;
