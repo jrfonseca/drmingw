@@ -431,10 +431,6 @@ saveAs(DWORD dwProcessId, HWND hWnd, const wchar_t *szFileName)
         return false;
     }
 
-    // The file is written after the dialog returns, so wait for drmingw to
-    // be back in its main message loop.
-    SendMessageTimeoutW(hWnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, TIMEOUT_MS, &dwResult);
-
     return true;
 }
 
@@ -550,7 +546,19 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess)
     szFileName[_countof(szFileName) - 1] = L'\0';
     DeleteFileW(szFileName);
     if (saveAs(dwDrMingwProcessId, hWnd, szFileName)) {
-        std::wstring saved = normalizeNewlines(readUtf16File(szFileName));
+        // drmingw writes the file only after the dialog is gone (and, with
+        // the Vista style dialog, possibly well after its window is
+        // destroyed), and opens it without sharing meanwhile, so keep reading
+        // until it matches.
+        std::wstring saved;
+        DWORD dwStart = GetTickCount();
+        do {
+            saved = normalizeNewlines(readUtf16File(szFileName));
+            if (!saved.empty() && saved == selection) {
+                break;
+            }
+            Sleep(100);
+        } while (GetTickCount() - dwStart < TIMEOUT_MS);
         ok = !saved.empty() && saved == selection;
         test_line(ok, "saved file \"%ls\" matches selection (%u characters)", szFileName,
                   (unsigned)saved.size());
