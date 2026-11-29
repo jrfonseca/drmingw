@@ -7,6 +7,7 @@ force_debug ()
 
 add_executable (test_mgwhelp
     test_mgwhelp.cpp
+    test_mgwhelp_b.cpp
 )
 target_link_libraries (test_mgwhelp
     mgwhelp_implib

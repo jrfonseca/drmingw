@@ -19,6 +19,7 @@
 
 #include "tap.h"
 #include "apps/wine.h"
+#include "test_mgwhelp.h"
 
 #include <assert.h>
 #include <stdlib.h>
@@ -173,6 +174,31 @@ static const DWORD foo_line = __LINE__; static int foo(int a, int b) {
 }
 
 
+/*
+ * GNU ld sorts .text$* sections by name, after all .text sections, so the
+ * code of interleaved_b(), from test_mgwhelp_b.cpp, lands in between
+ * interleaved_a1() and interleaved_a3().  This compilation unit's address
+ * range therefore covers interleaved_b(), and its line table has a sequence
+ * for each of its sections, which lookups must not confuse.
+ *
+ * Furthermore, the sequences are in the order the sections are first used
+ * here, so interleaved_a3() is defined first, so that its sequence comes
+ * before interleaved_a1()'s, and the gap between the end of the .text
+ * sequence and the start of interleaved_a3()'s spans interleaved_a1().
+ *
+ * https://github.com/jrfonseca/drmingw/pull/95
+ * https://github.com/jrfonseca/drmingw/pull/97
+ */
+
+static const DWORD interleaved_a3_line = __LINE__; __attribute__((section(".text$a3"), noinline)) static int interleaved_a3(int x) {
+    return x * 7;
+}
+
+static const DWORD interleaved_a1_line = __LINE__; __attribute__((section(".text$a1"), noinline)) static int interleaved_a1(int x) {
+    return x * 3;
+}
+
+
 #define LINE_BARRIER rand();
 
 
@@ -204,6 +230,10 @@ main(int argc, char **argv)
         test_diagnostic_last_error();
     } {
         checkSymLine(hProcess, (PVOID)&foo, "foo", __FILE__, foo_line, 0);
+
+        checkSymLine(hProcess, (PVOID)&interleaved_a1, "interleaved_a1", __FILE__, interleaved_a1_line, 0);
+        checkSymLine(hProcess, (PVOID)&interleaved_b, "interleaved_b", "test_mgwhelp_b.cpp", interleaved_b_line, 0);
+        checkSymLine(hProcess, (PVOID)&interleaved_a3, "interleaved_a3", __FILE__, interleaved_a3_line, 0);
 
         checkCaller(hProcess, (PVOID)&main, "main", __FILE__, __LINE__); LINE_BARRIER
 
