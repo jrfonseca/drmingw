@@ -1,3 +1,8 @@
+if (ENABLE_COVERAGE)
+    add_compile_options (--coverage)
+    add_link_options (--coverage)
+endif ()
+
 add_library (dwarfstack
     dwarfstack/src/dwst-exception-dialog.c
     dwarfstack/src/dwst-exception.c
