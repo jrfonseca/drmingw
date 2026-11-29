@@ -359,17 +359,40 @@ target_link_libraries (test_catchsegv_dmp
     mgwhelp_implib
 )
 
+# Each test is run by a separate invocation of the driver, so CTest can run
+# them in parallel.
+set (CATCHSEGV_TESTS
+    usage
+    no_command_line
+    create_process_failure
+    argument_quoting
+    verbose
+    debug
+    first_chance
+    quiet
+    debug_heap
+    minidump
+    minidump_dir
+    minidump_dir_missing
+    modal_dialog_ignore
+    time_out_child
+    time_out_orphan
+)
+
 if (Python3_Interpreter_FOUND)
     add_dependencies (check catchsegv test_catchsegv_app test_catchsegv_dmp)
-    add_test (
-        NAME test_catchsegv
-        COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/test_catchsegv.py
-            "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
-            $<TARGET_FILE:catchsegv>
-            $<TARGET_FILE:test_catchsegv_app>
-            $<TARGET_FILE:test_catchsegv_dmp>
-    )
+    foreach (CATCHSEGV_TEST IN LISTS CATCHSEGV_TESTS)
+        add_test (
+            NAME test_catchsegv_${CATCHSEGV_TEST}
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/test_catchsegv.py
+                "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
+                $<TARGET_FILE:catchsegv>
+                $<TARGET_FILE:test_catchsegv_app>
+                $<TARGET_FILE:test_catchsegv_dmp>
+                ${CATCHSEGV_TEST}
+        )
+    endforeach ()
 else ()
     message (WARNING "Python 3 not found: test_catchsegv disabled")
 endif ()

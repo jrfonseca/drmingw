@@ -22,6 +22,10 @@
 
 This script runs natively, while the Windows executables it spawns are run
 through the given emulator (e.g., Wine) when cross-compiling.
+
+Each test is named on the command line (e.g., `time_out_child` runs
+testTimeOutChild), so that CTest can run them as separate tests, in parallel.
+Without any test names, all tests are run, one after the other.
 '''
 
 
@@ -31,12 +35,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import traceback
 
 
 EXCEPTION_ACCESS_VIOLATION = 0xC0000005
 
 TIMEOUT = 120
-
 
 class Result:
 
@@ -59,11 +63,10 @@ class Tester:
 
     def ok(self, condition, description):
         self.testNo += 1
-        if condition:
-            sys.stdout.write('ok %u - %s\n' % (self.testNo, description))
-        else:
+        if not condition:
             self.failures += 1
-            sys.stdout.write('not ok %u - %s\n' % (self.testNo, description))
+        sys.stdout.write('%s %u - %s\n' % ('ok' if condition else 'not ok', self.testNo,
+                                            description))
         sys.stdout.flush()
         return condition
 
@@ -74,8 +77,7 @@ class Tester:
 
     def run(self, args, cwd):
         cmd = self.emulator + args
-        sys.stdout.write('# %s\n' % ' '.join(cmd))
-        sys.stdout.flush()
+        self.diagnostic(' '.join(cmd))
         try:
             p = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                timeout=TIMEOUT)
@@ -315,29 +317,23 @@ class Tester:
         self.checkChildExited(result, cwd, description)
 
     def startWineDesktop(self, cwd):
-        '''Keep the emulator's server and desktop running for the session.
+        '''Start the emulator's desktop outside catchsegv.
 
-        Wine starts its server, along with its services, on demand, and stops
-        it shortly after the last process exits.  When the server is started
-        by catchsegv itself, Wine's services messages can interleave with
-        catchsegv's output, so start it beforehand.
+        Wine starts its desktop process (explorer.exe) on demand, as a child
+        of the first process to create a window.  Were that the debuggee,
+        catchsegv would debug it too, and terminate it on time out, disrupting
+        any other process using the desktop meanwhile (e.g., tests running in
+        parallel.)
 
-        Wine also starts its desktop process (explorer.exe) on demand, as a
-        child of the first process to create a window.  Were that the
-        debuggee, catchsegv would debug it too, and terminate it on time out,
-        disrupting any other process using the desktop meanwhile (e.g., tests
-        running in parallel.)
-
-        So create a window from a process outside catchsegv, and keep it
-        alive until all tests are done.
+        So create a window from a process outside catchsegv, which the caller
+        must kill once done.
         '''
         # Not needed natively, nor on WSL, where the emulator merely forwards
         # to Windows, and killing it would not kill the Windows process.
         if not self.emulator or 'WSL_DISTRO_NAME' in os.environ:
             return None
         cmd = self.emulator + [self.app, 'window']
-        sys.stdout.write('# %s\n' % ' '.join(cmd))
-        sys.stdout.flush()
+        self.diagnostic(' '.join(cmd))
         p = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL)
         line = p.stdout.readline()
@@ -345,44 +341,45 @@ class Tester:
         return p
 
     def testModalDialogIgnore(self, cwd):
-        description = 'catchsegv -m'
-        result = self.catchsegv(['-m', '-t', '3'], ['message_box'], cwd)
-        self.checkExitCode(result, 3, description)
-        self.checkLine(result, r'^catchsegv: time out \(3 sec\) exceeded$', description)
-        self.checkLine(result, r'message dialog detected', description, present=False)
-
-    def runAll(self):
-        tests = [
-            self.testUsage,
-            self.testNoCommandLine,
-            self.testCreateProcessFailure,
-            self.testArgumentQuoting,
-            self.testVerbose,
-            self.testDebug,
-            self.testFirstChance,
-            self.testQuiet,
-            self.testDebugHeap,
-            self.testMinidump,
-            self.testMinidumpDir,
-            self.testMinidumpDirMissing,
-            self.testModalDialogIgnore,
-            self.testTimeOutChild,
-            self.testTimeOutOrphan,
-        ]
-        desktop = self.startWineDesktop(os.path.dirname(self.app))
+        desktop = self.startWineDesktop(cwd)
         try:
-            for test in tests:
-                # Run each test in a fresh directory, where minidumps get written
-                with tempfile.TemporaryDirectory(prefix='test_catchsegv_') as cwd:
-                    test(cwd)
+            description = 'catchsegv -m'
+            result = self.catchsegv(['-m', '-t', '3'], ['message_box'], cwd)
+            self.checkExitCode(result, 3, description)
+            self.checkLine(result, r'^catchsegv: time out \(3 sec\) exceeded$', description)
+            self.checkLine(result, r'message dialog detected', description, present=False)
         finally:
             if desktop is not None:
                 desktop.kill()
                 desktop.wait()
 
+    @staticmethod
+    def testNames():
+        '''Return the names of all tests, as given on the command line.'''
+        names = []
+        for attr in dir(Tester):
+            if attr.startswith('test') and attr != 'testNames':
+                words = re.findall(r'[A-Z][a-z0-9]*', attr[len('test'):])
+                names.append('_'.join(word.lower() for word in words))
+        return names
+
+    def runTest(self, name):
+        method = 'test' + ''.join(word.capitalize() for word in name.split('_'))
+        test = getattr(self, method)
+        try:
+            # Run each test in a fresh directory, where minidumps get written
+            with tempfile.TemporaryDirectory(prefix='test_catchsegv_') as cwd:
+                test(cwd)
+        except Exception:
+            self.ok(False, '%s: unexpected exception' % name)
+            self.diagnostic(traceback.format_exc())
+
+    def runTests(self, names):
+        for name in names:
+            self.runTest(name)
         sys.stdout.write('1..%u\n' % self.testNo)
         sys.stdout.flush()
-        return self.failures == 0
+        return 1 if self.failures else 0
 
 
 def main():
@@ -393,7 +390,13 @@ def main():
     parser.add_argument('catchsegv', help='path to catchsegv.exe')
     parser.add_argument('app', help='path to test_catchsegv_app.exe')
     parser.add_argument('dmp', help='path to test_catchsegv_dmp.exe')
+    parser.add_argument('tests', nargs='*', metavar='test',
+                        help='tests to run (default: all), out of: %s' %
+                        ', '.join(Tester.testNames()))
     options = parser.parse_args()
+    for name in options.tests:
+        if name not in Tester.testNames():
+            parser.error('unknown test %r' % name)
 
     if sys.platform == 'win32':
         import ctypes
@@ -404,7 +407,7 @@ def main():
                                             SEM_NOOPENFILEERRORBOX)
 
     tester = Tester(options)
-    sys.exit(0 if tester.runAll() else 1)
+    sys.exit(tester.runTests(options.tests or Tester.testNames()))
 
 
 if __name__ == '__main__':
