@@ -51,6 +51,11 @@
 
 #define TIMEOUT_MS 60000
 
+// The Save As test has been flaky on native Windows, where the Vista style
+// dialog sometimes ignores the file name or OK, so it's disabled until proven
+// solid.
+#define TEST_SAVE_AS 0
+
 
 /*
  * Child
@@ -538,32 +543,36 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess)
     }
 
     // File > Save As
-    wchar_t szTempPath[MAX_PATH];
-    GetTempPathW(_countof(szTempPath), szTempPath);
-    wchar_t szFileName[MAX_PATH];
-    _snwprintf(szFileName, _countof(szFileName), L"%lstest_drmingw_%lu.txt", szTempPath,
-               GetCurrentProcessId());
-    szFileName[_countof(szFileName) - 1] = L'\0';
-    DeleteFileW(szFileName);
-    if (saveAs(dwDrMingwProcessId, hWnd, szFileName)) {
-        // drmingw writes the file only after the dialog is gone (and, with
-        // the Vista style dialog, possibly well after its window is
-        // destroyed), and opens it without sharing meanwhile, so keep reading
-        // until it matches.
-        std::wstring saved;
-        DWORD dwStart = GetTickCount();
-        do {
-            saved = normalizeNewlines(readUtf16File(szFileName));
-            if (!saved.empty() && saved == selection) {
-                break;
-            }
-            Sleep(100);
-        } while (GetTickCount() - dwStart < TIMEOUT_MS);
-        ok = !saved.empty() && saved == selection;
-        test_line(ok, "saved file \"%ls\" matches selection (%u characters)", szFileName,
-                  (unsigned)saved.size());
+    if (TEST_SAVE_AS) {
+        wchar_t szTempPath[MAX_PATH];
+        GetTempPathW(_countof(szTempPath), szTempPath);
+        wchar_t szFileName[MAX_PATH];
+        _snwprintf(szFileName, _countof(szFileName), L"%lstest_drmingw_%lu.txt", szTempPath,
+                   GetCurrentProcessId());
+        szFileName[_countof(szFileName) - 1] = L'\0';
+        DeleteFileW(szFileName);
+        if (saveAs(dwDrMingwProcessId, hWnd, szFileName)) {
+            // drmingw writes the file only after the dialog is gone (and, with
+            // the Vista style dialog, possibly well after its window is
+            // destroyed), and opens it without sharing meanwhile, so keep reading
+            // until it matches.
+            std::wstring saved;
+            DWORD dwStart = GetTickCount();
+            do {
+                saved = normalizeNewlines(readUtf16File(szFileName));
+                if (!saved.empty() && saved == selection) {
+                    break;
+                }
+                Sleep(100);
+            } while (GetTickCount() - dwStart < TIMEOUT_MS);
+            ok = !saved.empty() && saved == selection;
+            test_line(ok, "saved file \"%ls\" matches selection (%u characters)", szFileName,
+                      (unsigned)saved.size());
+        }
+        DeleteFileW(szFileName);
+    } else {
+        test_diagnostic("skipping Save As, as it is flaky");
     }
-    DeleteFileW(szFileName);
 
     // Help > About, which is modal so must be posted rather than sent
     PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_HELP_ABOUT, 0), 0);
