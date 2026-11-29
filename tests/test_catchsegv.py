@@ -40,7 +40,21 @@ import traceback
 
 EXCEPTION_ACCESS_VIOLATION = 0xC0000005
 
-TIMEOUT = 120
+# How long to wait for any command to finish.
+TIMEOUT = 300
+
+# Time out for tests which rely on catchsegv timing out.  Generous, as Wine,
+# coverage builds, and loaded machines can be very slow to even start
+# processes, and CTest runs these tests in parallel, so it costs little.
+CATCHSEGV_TIME_OUT = 30
+
+# Time out for tests which rely on catchsegv not timing out.
+CATCHSEGV_NO_TIME_OUT = 120
+
+# Exit code telling CTest all tests were skipped (see SKIP_RETURN_CODE)
+EXIT_SKIP = 77
+
+TIME_OUT_LINE = r'^catchsegv: time out \(%u sec\) exceeded$' % CATCHSEGV_TIME_OUT
 
 class Result:
 
@@ -57,9 +71,12 @@ class Tester:
         self.catchsegvExe = os.path.abspath(options.catchsegv)
         self.app = os.path.abspath(options.app)
         self.dmp = os.path.abspath(options.dmp)
+        # On WSL the emulator merely forwards to Windows.
+        self.wine = bool(self.emulator) and 'WSL_DISTRO_NAME' not in os.environ
         self.verbose = options.verbose
         self.testNo = 0
         self.failures = 0
+        self.skips = 0
 
     def ok(self, condition, description):
         self.testNo += 1
@@ -69,6 +86,10 @@ class Tester:
                                             description))
         sys.stdout.flush()
         return condition
+
+    def skip(self, description, reason):
+        self.skips += 1
+        self.ok(True, '%s # SKIP %s' % (description, reason))
 
     def diagnostic(self, text):
         for line in text.splitlines():
@@ -302,19 +323,73 @@ class Tester:
         # The debuggee and its child both run forever, so both must be
         # terminated on time out.
         description = 'catchsegv -t with child process'
-        result = self.catchsegv(['-t', '3'], ['spawn_child', 'sleep'], cwd)
+        result = self.catchsegv(['-t', str(CATCHSEGV_TIME_OUT)], ['spawn_child', 'sleep'], cwd)
         self.checkExitCode(result, 3, description)
-        self.checkLine(result, r'^catchsegv: time out \(3 sec\) exceeded$', description)
+        self.checkLine(result, TIME_OUT_LINE, description)
         self.checkChildExited(result, cwd, description)
 
     def testTimeOutOrphan(self, cwd):
         # The debuggee exits, but its child runs forever, and is still being
         # debugged, so it must be terminated on time out.
         description = 'catchsegv -t with orphaned child process'
-        result = self.catchsegv(['-t', '3'], ['spawn_child', 'exit'], cwd)
+        result = self.catchsegv(['-t', str(CATCHSEGV_TIME_OUT)], ['spawn_child', 'exit'], cwd)
         self.checkExitCode(result, 0, description)
-        self.checkLine(result, r'^catchsegv: time out \(3 sec\) exceeded$', description)
+        self.checkLine(result, TIME_OUT_LINE, description)
         self.checkChildExited(result, cwd, description)
+
+    def checkTree(self, result, cwd, depth, width, description):
+        leafPids = re.findall(r'^leaf_pid=(\d+)$', result.stdout, re.MULTILINE)
+        expected = width ** depth
+        if not self.ok(len(leafPids) == expected,
+                       '%s: %u leaf processes reported' % (description, expected)):
+            self.diagnostic('%u leaf processes reported' % len(leafPids))
+            return
+        check = self.run([self.app, 'check_pid'] + leafPids, cwd)
+        running = [pid for pid, state in zip(leafPids, check.stdout.split()) if state != 'exited']
+        if not self.ok(len(check.stdout.split()) == expected and not running,
+                       '%s: leaf processes exited' % description):
+            self.diagnostic('leaf processes still running: %s' % ' '.join(running))
+
+    def skipProcessTree(self, description):
+        # Only run on Windows, as Wine doesn't exhibit the race these tests
+        # stress, and they are slow there, plus each debuggee costs catchsegv
+        # tens of MB of address space, so a 32-bit catchsegv runs out of it
+        # with a few dozen.
+        if self.wine:
+            self.skip(description, 'only run on Windows')
+            return True
+        return False
+
+    def testProcessTreeExit(self, cwd):
+        # Every process but the leaves exits as soon as it spawned its
+        # children, often before the debugger is told about them, so catchsegv
+        # must keep waiting for them, and yet exit once they all exited.
+        # Repeat, to stress the race between the processes exiting and their
+        # children being reported.
+        description = 'catchsegv with process tree exiting'
+        if self.skipProcessTree(description):
+            return
+        depth, width = 3, 3
+        for i in range(5):
+            description = 'catchsegv with process tree exiting (round %u)' % (i + 1)
+            result = self.catchsegv(['-t', str(CATCHSEGV_NO_TIME_OUT)],
+                                    ['spawn_tree', str(depth), str(width), 'exit'], cwd)
+            self.checkExitCode(result, 0, description)
+            self.checkLine(result, r'^catchsegv: time out', description, present=False)
+            self.checkTree(result, cwd, depth, width, description)
+
+    def testProcessTreeTimeOut(self, cwd):
+        # Likewise, but the leaves run forever, and are all orphans by then, so
+        # they must all be terminated on time out.
+        depth, width = 3, 2
+        description = 'catchsegv -t with orphaned process tree'
+        if self.skipProcessTree(description):
+            return
+        result = self.catchsegv(['-t', str(CATCHSEGV_TIME_OUT)],
+                                ['spawn_tree', str(depth), str(width), 'sleep'], cwd)
+        self.checkExitCode(result, 0, description)
+        self.checkLine(result, TIME_OUT_LINE, description)
+        self.checkTree(result, cwd, depth, width, description)
 
     def startWineDesktop(self, cwd):
         '''Start the emulator's desktop outside catchsegv.
@@ -330,7 +405,7 @@ class Tester:
         '''
         # Not needed natively, nor on WSL, where the emulator merely forwards
         # to Windows, and killing it would not kill the Windows process.
-        if not self.emulator or 'WSL_DISTRO_NAME' in os.environ:
+        if not self.wine:
             return None
         cmd = self.emulator + [self.app, 'window']
         self.diagnostic(' '.join(cmd))
@@ -344,9 +419,9 @@ class Tester:
         desktop = self.startWineDesktop(cwd)
         try:
             description = 'catchsegv -m'
-            result = self.catchsegv(['-m', '-t', '3'], ['message_box'], cwd)
+            result = self.catchsegv(['-m', '-t', str(CATCHSEGV_TIME_OUT)], ['message_box'], cwd)
             self.checkExitCode(result, 3, description)
-            self.checkLine(result, r'^catchsegv: time out \(3 sec\) exceeded$', description)
+            self.checkLine(result, TIME_OUT_LINE, description)
             self.checkLine(result, r'message dialog detected', description, present=False)
         finally:
             if desktop is not None:
@@ -379,7 +454,11 @@ class Tester:
             self.runTest(name)
         sys.stdout.write('1..%u\n' % self.testNo)
         sys.stdout.flush()
-        return 1 if self.failures else 0
+        if self.failures:
+            return 1
+        if self.skips == self.testNo:
+            return EXIT_SKIP
+        return 0
 
 
 def main():

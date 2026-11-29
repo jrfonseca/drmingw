@@ -377,6 +377,8 @@ set (CATCHSEGV_TESTS
     modal_dialog_ignore
     time_out_child
     time_out_orphan
+    process_tree_exit
+    process_tree_time_out
 )
 
 if (Python3_Interpreter_FOUND)
@@ -392,6 +394,7 @@ if (Python3_Interpreter_FOUND)
                 $<TARGET_FILE:test_catchsegv_dmp>
                 ${CATCHSEGV_TEST}
         )
+        set_tests_properties (test_catchsegv_${CATCHSEGV_TEST} PROPERTIES SKIP_RETURN_CODE 77)
     endforeach ()
 else ()
     message (WARNING "Python 3 not found: test_catchsegv disabled")

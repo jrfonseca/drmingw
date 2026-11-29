@@ -128,28 +128,42 @@ messageBox(void)
 }
 
 
+// Spawn a copy of this program with the given arguments.
+static bool
+spawnSelf(const char *szArgs, bool bInheritHandles, DWORD *pdwProcessId)
+{
+    char szModule[MAX_PATH];
+    GetModuleFileNameA(NULL, szModule, sizeof szModule);
+
+    char szCommand[MAX_PATH + 64];
+    snprintf(szCommand, sizeof szCommand, "\"%s\" %s", szModule, szArgs);
+
+    STARTUPINFOA si = {};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessA(NULL, szCommand, NULL, NULL, bInheritHandles, 0, NULL, NULL, &si, &pi)) {
+        fprintf(stderr, "error: failed to spawn child (%lu)\n", GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+
+    *pdwProcessId = pi.dwProcessId;
+    return true;
+}
+
+
 // Spawn a copy of this program which sleeps forever, then either sleep
 // forever too or exit, depending on the given argument.
 static int
 spawnChild(const char *szThen)
 {
-    char szModule[MAX_PATH];
-    GetModuleFileNameA(NULL, szModule, sizeof szModule);
-
-    char szCommand[MAX_PATH + 32];
-    snprintf(szCommand, sizeof szCommand, "\"%s\" sleep", szModule);
-
-    STARTUPINFOA si = {};
-    si.cb = sizeof si;
-    PROCESS_INFORMATION pi = {};
-    if (!CreateProcessA(NULL, szCommand, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-        fprintf(stderr, "error: failed to spawn child (%lu)\n", GetLastError());
+    DWORD dwProcessId;
+    if (!spawnSelf("sleep", false, &dwProcessId)) {
         return EXIT_FAILURE;
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
 
-    printf("child_pid=%lu\n", pi.dwProcessId);
+    printf("child_pid=%lu\n", dwProcessId);
     fflush(stdout);
 
     if (strcmp(szThen, "exit") == 0) {
@@ -161,18 +175,52 @@ spawnChild(const char *szThen)
 }
 
 
-// Report whether the process with the given ID is still running.
+// Spawn a tree of copies of this program, with the given depth and width,
+// where every process but the leaves exits as soon as it spawned its
+// children, often before they even started running.  The leaves print their
+// process IDs through the inherited standard output, then either sleep
+// forever or exit, depending on the given argument.
 static int
-checkPid(const char *szPid)
+spawnTree(int depth, int width, const char *szThen)
 {
-    DWORD dwProcessId = strtoul(szPid, NULL, 0);
-    bool bRunning = false;
-    HANDLE hProcess = OpenProcess(SYNCHRONIZE, FALSE, dwProcessId);
-    if (hProcess) {
-        bRunning = WaitForSingleObject(hProcess, 0) == WAIT_TIMEOUT;
-        CloseHandle(hProcess);
+    if (depth <= 0) {
+        printf("leaf_pid=%lu\n", GetCurrentProcessId());
+        fflush(stdout);
+        if (strcmp(szThen, "exit") == 0) {
+            return EXIT_SUCCESS;
+        }
+        Sleep(INFINITE);
+        return EXIT_SUCCESS;
     }
-    printf("%s\n", bRunning ? "running" : "exited");
+
+    char szArgs[64];
+    snprintf(szArgs, sizeof szArgs, "spawn_tree %d %d %s", depth - 1, width, szThen);
+    for (int i = 0; i < width; ++i) {
+        DWORD dwProcessId;
+        if (!spawnSelf(szArgs, true, &dwProcessId)) {
+            return EXIT_FAILURE;
+        }
+    }
+
+    return EXIT_SUCCESS;
+}
+
+
+// Report whether each process with the given IDs is still running, one per
+// line.
+static int
+checkPids(int argc, char **argv)
+{
+    for (int i = 0; i < argc; ++i) {
+        DWORD dwProcessId = strtoul(argv[i], NULL, 0);
+        bool bRunning = false;
+        HANDLE hProcess = OpenProcess(SYNCHRONIZE, FALSE, dwProcessId);
+        if (hProcess) {
+            bRunning = WaitForSingleObject(hProcess, 0) == WAIT_TIMEOUT;
+            CloseHandle(hProcess);
+        }
+        printf("%s\n", bRunning ? "running" : "exited");
+    }
     fflush(stdout);
     return EXIT_SUCCESS;
 }
@@ -228,15 +276,19 @@ main(int argc, char **argv)
         if (strcmp(szMode, "spawn_child") == 0 && argc == 3) {
             return spawnChild(argv[2]);
         }
-        if (strcmp(szMode, "check_pid") == 0 && argc == 3) {
-            return checkPid(argv[2]);
+        if (strcmp(szMode, "spawn_tree") == 0 && argc == 5) {
+            return spawnTree(atoi(argv[2]), atoi(argv[3]), argv[4]);
+        }
+        if (strcmp(szMode, "check_pid") == 0 && argc >= 3) {
+            return checkPids(argc - 2, argv + 2);
         }
     }
 
     fprintf(stderr,
             "usage: %s crash|args|output_debug_string|first_chance|env|message_box|window|sleep\n"
             "       %s spawn_child sleep|exit\n"
-            "       %s check_pid <pid>\n",
-            argv[0], argv[0], argv[0]);
+            "       %s spawn_tree <depth> <width> sleep|exit\n"
+            "       %s check_pid <pid>...\n",
+            argv[0], argv[0], argv[0], argv[0]);
     return EXIT_FAILURE;
 }
