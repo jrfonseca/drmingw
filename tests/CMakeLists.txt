@@ -112,6 +112,37 @@ add_test (
 
 
 #
+# test_mgwhelp_noaranges
+#
+# Clang doesn't emit .debug_aranges by default, so ensure symbols and lines
+# are found without it.
+#
+# Rename the section rather than removing it, as removing it leaves a hole in
+# the image's address space, which Windows (unlike Wine) refuses to load.
+# llvm-objcopy can't rename COFF sections, but then Clang emits no
+# .debug_aranges, so test_mgwhelp itself covers this.
+#
+# https://github.com/jrfonseca/drmingw/issues/42
+#
+
+add_custom_command (
+    OUTPUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
+    COMMAND ${CMAKE_OBJCOPY} --rename-section .debug_aranges=.unused_aranges $<TARGET_FILE:test_mgwhelp> ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
+    WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+    DEPENDS test_mgwhelp
+    VERBATIM
+)
+add_custom_target (test_mgwhelp_noaranges ALL
+    DEPENDS
+        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
+)
+add_test (
+    NAME test_mgwhelp_noaranges
+    COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
+)
+
+
+#
 # test_mgwhelp_zdebug
 #
 
@@ -183,8 +214,11 @@ if (NOT DEFINED OBJCOPY_VERSION)
 endif ()
 if (OBJCOPY_VERSION STREQUAL "llvm-objcopy")
     set_target_properties (test_mgwhelp_zdebug PROPERTIES EXCLUDE_FROM_ALL ON)
+    set_target_properties (test_mgwhelp_noaranges PROPERTIES EXCLUDE_FROM_ALL ON)
+    set_tests_properties (test_mgwhelp_noaranges PROPERTIES DISABLED ON)
 else ()
     add_dependencies (check test_mgwhelp_zdebug)
+    add_dependencies (check test_mgwhelp_noaranges)
 endif ()
 if (OBJCOPY_VERSION STREQUAL "llvm-objcopy" OR OBJCOPY_VERSION VERSION_LESS "2.34")
     set_tests_properties (test_mgwhelp_zdebug PROPERTIES DISABLED ON)
