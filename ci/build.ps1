@@ -157,6 +157,9 @@ Exec { python tests\check_dynamic_linkage.py --objdump=objdump --validate $build
 #
 $Env:Path = "$DBGHELP_DIR;$Env:Path"
 $Env:CTEST_OUTPUT_ON_FAILURE = '1'
+if (!$Env:CTEST_PARALLEL_LEVEL) {
+    $Env:CTEST_PARALLEL_LEVEL = [Environment]::ProcessorCount
+}
 Exec { cmake --build $buildDir --use-stderr --target test }
 
 # MinGW GCC
