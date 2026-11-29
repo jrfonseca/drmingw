@@ -373,3 +373,44 @@ if (Python3_Interpreter_FOUND)
 else ()
     message (WARNING "Python 3 not found: test_catchsegv disabled")
 endif ()
+
+
+#
+# Keep a Wine server running for the duration of the tests.
+#
+# Otherwise Wine starts and stops its server, along with its services, for
+# each test, and, as the services inherit the test's standard handles, CTest
+# also waits for them to exit, which makes each test take several seconds
+# longer.
+#
+
+if (CMAKE_CROSSCOMPILING_EMULATOR)
+    list (GET CMAKE_CROSSCOMPILING_EMULATOR 0 WINE_PROGRAM)
+    get_filename_component (WINE_NAME "${WINE_PROGRAM}" NAME)
+    if (WINE_NAME MATCHES "^wine(64)?$")
+        get_filename_component (WINE_DIR "${WINE_PROGRAM}" REALPATH)
+        get_filename_component (WINE_DIR "${WINE_DIR}" DIRECTORY)
+        find_program (WINESERVER_PROGRAM wineserver HINTS "${WINE_DIR}")
+    endif ()
+endif ()
+
+if (WINESERVER_PROGRAM)
+    get_property (WINE_TESTS DIRECTORY PROPERTY TESTS)
+
+    # Start a persistent server, and run a process, to start Wine's services,
+    # with standard handles redirected, so that CTest doesn't wait for them.
+    add_test (
+        NAME wineserver_start
+        COMMAND sh -c "{ \"$0\" -p && \"$1\" cmd.exe /c exit ; } </dev/null >/dev/null 2>&1 ; true"
+            ${WINESERVER_PROGRAM} ${WINE_PROGRAM}
+    )
+    set_tests_properties (wineserver_start PROPERTIES FIXTURES_SETUP wineserver)
+
+    add_test (
+        NAME wineserver_stop
+        COMMAND sh -c "\"$0\" -k ; true" ${WINESERVER_PROGRAM}
+    )
+    set_tests_properties (wineserver_stop PROPERTIES FIXTURES_CLEANUP wineserver)
+
+    set_tests_properties (${WINE_TESTS} PROPERTIES FIXTURES_REQUIRED wineserver)
+endif ()
