@@ -150,7 +150,7 @@ if ($stage -ne 'main') {
     }
     Exec { cmake "-S" tests\apps "-B" $gccApps -G "Ninja" "-DCMAKE_BUILD_TYPE=Debug" }
     Exec { cmake --build $gccApps }
-    # MSVC 32-bits
+    # MSVC 32-bits, which only one CI apps job needs to build
     # https://github.com/microsoft/vswhere/wiki/Find-VC#powershell
     $product = & "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json | Select-Object -First 1
     $productVersion = [System.Version]$product.installationVersion
@@ -160,9 +160,11 @@ if ($stage -ne 'main') {
     $msvcYear = $Matches.year
     $generator = "Visual Studio $($productVersion.Major) $msvcYear"
     Write-Host "Using $generator"
-    $msvc32Apps = "$buildRoot\apps\msvc-$msvcYear-x86-windows"
-    Exec { cmake "-S" tests\apps "-B" $msvc32Apps -G "$generator" -A Win32 }
-    Exec { cmake --build $msvc32Apps --config Debug "--" /verbosity:minimal /maxcpucount }
+    if ($target -eq "mingw64" -or $stage -eq "all") {
+        $msvc32Apps = "$buildRoot\apps\msvc-$msvcYear-x86-windows"
+        Exec { cmake "-S" tests\apps "-B" $msvc32Apps -G "$generator" -A Win32 }
+        Exec { cmake --build $msvc32Apps --config Debug "--" /verbosity:minimal /maxcpucount }
+    }
     if ($target -eq "mingw64") {
         # MSVC 64-bits
         $msvc64Apps = "$buildRoot\apps\msvc-$msvcYear-x86_64-windows"
