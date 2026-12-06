@@ -201,13 +201,20 @@ set (CPACK_NSIS_CREATE_ICONS_EXTRA
 set (CPACK_NSIS_DELETE_ICONS_EXTRA
     "Delete '$SMPROGRAMS\\\\$MUI_TEMP\\\\Dr. Mingw.lnk'"
 )
-# Register drmingw as the default JIT debugger after installation,
-# and unregister before uninstallation.
-set (CPACK_NSIS_EXTRA_INSTALL_COMMANDS
-    "ExecWait '$\\\"$INSTDIR/bin/drmingw.exe$\\\" -i'"
+# Register drmingw as the default JIT debugger after installation, and
+# unregister before uninstallation.  Run it unattended, so that it doesn't
+# show a message box of its own, and so that silent (/S) installs don't block,
+# and tell about failures from the installer instead, which /SD skips when
+# silent.  Separate the commands with newlines, as `;` starts an NSIS comment.
+string (CONCAT CPACK_NSIS_EXTRA_INSTALL_COMMANDS
+    "ExecWait '$\\\"$INSTDIR/bin/drmingw.exe$\\\" --unattended -i' $0\n"
+    "IntCmp $0 0 +2\n"
+    "MessageBox MB_OK|MB_ICONEXCLAMATION 'Failed to install Dr. Mingw as the default application debugger.' /SD IDOK"
 )
-set (CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
-    "ExecWait '$\\\"$INSTDIR/bin/drmingw.exe$\\\" -u'"
+string (CONCAT CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
+    "ExecWait '$\\\"$INSTDIR/bin/drmingw.exe$\\\" --unattended -u' $0\n"
+    "IntCmp $0 0 +2\n"
+    "MessageBox MB_OK|MB_ICONEXCLAMATION 'Failed to uninstall Dr. Mingw as the default application debugger.' /SD IDOK"
 )
 set (CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE.txt")
 set (CPACK_NSIS_MUI_ICON "${CMAKE_SOURCE_DIR}/src/drmingw/icon.ico")
