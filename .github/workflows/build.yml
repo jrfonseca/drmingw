@@ -6,6 +6,13 @@ on:
   schedule:
   - cron: '0 0 1 * *' # monthly
 
+# Cancel in-progress runs superseded by newer pushes to the same branch (or
+# pull request).  Tags each get a group of their own, so releases aren't
+# cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # The test apps are built by separate jobs, whose artifacts every build job
   # downloads, so that apps built on one OS or by one toolchain are tested on
