@@ -20,6 +20,48 @@ else ()
     set (CATCHSEGV_DEBUGGEE_ARCHES ${CATCHSEGV_ARCH})
 endif ()
 
+# The tests/test_catchsegv.py tests which reach inside the debuggee
+set (CATCHSEGV_APPS_TESTS
+    minidump
+    minidump_dir
+    modal_dialog_ignore
+    time_out_child
+    time_out_orphan
+)
+
+# Known issues when the debuggee's architecture differs from the debugger's,
+# marked as expected failures, so that they're noticed once fixed:
+#
+# - catchsegv passes the WOW64_CONTEXT of a 32-bit debuggee as the exception
+#   context of its minidump, which is a 64-bit one, so the dump's faulting
+#   thread context is garbage.
+set (CATCHSEGV_APPS_TESTS_CROSS_ARCH_XFAIL
+    minidump
+    minidump_dir
+)
+# - Under Wine 10 (but no longer 11.23), a 64-bit debugger attaching to a
+#   32-bit process makes the break-in thread start at a truncated address, so
+#   drmingw reports that thread's crash rather than the debuggee's.
+set (TEST_APPS_JIT_CROSS_ARCH_XFAIL FALSE)
+if (CMAKE_CROSSCOMPILING_EMULATOR)
+    list (GET CMAKE_CROSSCOMPILING_EMULATOR 0 _emulator)
+    get_filename_component (_emulator_name "${_emulator}" NAME)
+    if (_emulator_name MATCHES "^wine(64)?$")
+        execute_process (
+            COMMAND "${_emulator}" --version
+            OUTPUT_VARIABLE _wine_version
+            ERROR_QUIET
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
+        if (_wine_version MATCHES "^wine-([0-9]+(\\.[0-9]+)*)")
+            set (_wine_version ${CMAKE_MATCH_1})
+            if (_wine_version VERSION_LESS 11)
+                set (TEST_APPS_JIT_CROSS_ARCH_XFAIL TRUE)
+            endif ()
+        endif ()
+    endif ()
+endif ()
+
 # These need a real Windows console.
 if (CMAKE_HOST_WIN32)
     set (TEST_APPS_DISABLED)
@@ -53,6 +95,11 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
         continue ()
     endif ()
     message (STATUS "Test apps: ${TEST_APPS_DIR}")
+    if (TEST_APPS_ARCH STREQUAL CATCHSEGV_ARCH)
+        set (TEST_APPS_CROSS_ARCH FALSE)
+    else ()
+        set (TEST_APPS_CROSS_ARCH TRUE)
+    endif ()
 
     string (JSON TEST_APPS_COUNT LENGTH "${TEST_APPS_JSON}" apps)
     math (EXPR TEST_APPS_LAST "${TEST_APPS_COUNT} - 1")
@@ -79,4 +126,50 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
             set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
         endif ()
     endforeach ()
+
+    # The main project's tests which reach inside the debuggee, run with the
+    # debuggees built along with the test apps.  Tests of the debugger alone
+    # (e.g., its command line or user interface) don't need this.
+
+    string (JSON TEST_APPS_CATCHSEGV_APP ERROR_VARIABLE TEST_APPS_ERROR
+        GET "${TEST_APPS_JSON}" helpers test_catchsegv_app)
+    if (NOT TEST_APPS_ERROR)
+        foreach (CATCHSEGV_TEST IN LISTS CATCHSEGV_APPS_TESTS)
+            set (TEST_NAME "apps/${TEST_APPS_BUILD}/test_catchsegv_${CATCHSEGV_TEST}")
+            add_test (
+                NAME ${TEST_NAME}
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_catchsegv.py
+                    "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
+                    $<TARGET_FILE:catchsegv>
+                    "${TEST_APPS_DIR}/${TEST_APPS_CATCHSEGV_APP}"
+                    $<TARGET_FILE:test_catchsegv_dmp>
+                    ${CATCHSEGV_TEST}
+            )
+            set_tests_properties (${TEST_NAME} PROPERTIES
+                SKIP_RETURN_CODE 77
+                LABELS apps
+            )
+            if (TEST_APPS_CROSS_ARCH AND CATCHSEGV_TEST IN_LIST CATCHSEGV_APPS_TESTS_CROSS_ARCH_XFAIL)
+                set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
+            endif ()
+        endforeach ()
+    endif ()
+
+    string (JSON TEST_APPS_DRMINGW_CHILD ERROR_VARIABLE TEST_APPS_ERROR
+        GET "${TEST_APPS_JSON}" helpers test_drmingw_child)
+    if (NOT TEST_APPS_ERROR)
+        set (TEST_NAME "apps/${TEST_APPS_BUILD}/test_drmingw")
+        add_test (
+            NAME ${TEST_NAME}
+            COMMAND test_drmingw --no-ui
+                "${TEST_APPS_DIR}/${TEST_APPS_DRMINGW_CHILD}"
+                $<TARGET_FILE:drmingw>
+            WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+        )
+        set_tests_properties (${TEST_NAME} PROPERTIES LABELS apps)
+        if (TEST_APPS_CROSS_ARCH AND TEST_APPS_JIT_CROSS_ARCH_XFAIL)
+            set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
+        endif ()
+    endif ()
 endforeach ()

@@ -119,9 +119,11 @@ add_test_executable (cxx_exception_handled cxx_exception_handled.cpp)
 add_test_executable (cxx_exception_unhandled cxx_exception_unhandled.cpp)
 add_test_executable (cxx_inline cxx_inline.cpp)
 add_test_executable (debug_break debug_break.c)
+add_test_executable (debug_events debug_events.c)
 add_test_executable (dialog_box WIN32 dialog_box.c dialog_box_rc.rc)
 add_test_executable (false false.c)
 add_test_executable (fast_fail fast_fail.c)
+add_test_executable (first_chance first_chance.c)
 add_test_executable (infinite_loop infinite_loop.c)
 add_test_executable (inline_ranges inline_ranges.c)
 add_test_executable (int3 int3.c)
@@ -146,6 +148,16 @@ add_test_executable (ud2 ud2.c)
 add_test_executable (unicode "unicØde.c")
 
 set_target_properties (unicode PROPERTIES OUTPUT_NAME "unicØde")
+
+# Debuggees for the main project's tests, which drive them themselves, rather
+# than run them as test apps.  The main project builds them too.
+set (HELPERS
+    test_catchsegv_app
+    test_drmingw_child
+)
+add_executable (test_catchsegv_app test_catchsegv_app.cpp)
+add_executable (test_drmingw_child test_drmingw_child.cpp)
+target_link_libraries (test_drmingw_child PRIVATE shell32)
 
 if (MINGW)
     target_compile_options (stack_buffer_overflow PRIVATE -fstack-protector-all)
@@ -194,6 +206,14 @@ foreach (_app IN LISTS APPS)
     string (APPEND MANIFEST_APPS "\n    {\"name\": \"${_target}\", \"exe\": \"${_output_name}${CMAKE_EXECUTABLE_SUFFIX}\", \"source\": \"${_source}\"}")
 endforeach ()
 
+set (MANIFEST_HELPERS "")
+foreach (_target IN LISTS HELPERS)
+    if (MANIFEST_HELPERS)
+        string (APPEND MANIFEST_HELPERS ",")
+    endif ()
+    string (APPEND MANIFEST_HELPERS "\n    \"${_target}\": \"${_target}${CMAKE_EXECUTABLE_SUFFIX}\"")
+endforeach ()
+
 file (WRITE ${CMAKE_BINARY_DIR}/apps.json.tmp "{
   \"version\": 1,
   \"arch\": \"${TARGET_ARCH}\",
@@ -201,7 +221,9 @@ file (WRITE ${CMAKE_BINARY_DIR}/apps.json.tmp "{
   \"compiler_version\": \"${CMAKE_C_COMPILER_VERSION}\",
   \"build_type\": \"${CMAKE_BUILD_TYPE}\",
   \"apps\": [${MANIFEST_APPS}
-  ]
+  ],
+  \"helpers\": {${MANIFEST_HELPERS}
+  }
 }
 ")
 # Only touch the manifest when it changes, as the main project reconfigures

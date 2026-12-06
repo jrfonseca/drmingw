@@ -18,8 +18,12 @@
 
 
 /*
- * Debuggee for test_catchsegv.py, whose behavior is selected by the first
- * argument.
+ * Debuggee for tests/test_catchsegv.py, whose behavior is selected by the
+ * first argument.
+ *
+ * It's built both by the main project, and by this one, so that the tests
+ * that reach inside the debuggee (minidumps, dialogs, child processes) run
+ * against every toolchain and architecture the test apps are built with.
  */
 
 
@@ -29,11 +33,13 @@
 
 #include <windows.h>
 
+#include "macros.h"
+
 
 static int *volatile g_pNull = nullptr;
 
 
-static __attribute__((noinline)) void
+static NO_INLINE void
 FaultingFunction(void)
 {
     *g_pNull = 0;
@@ -89,7 +95,7 @@ vectoredHandler(PEXCEPTION_POINTERS pExceptionInfo)
 }
 
 
-static __attribute__((noinline)) void
+static NO_INLINE void
 RaiseFirstChanceException(void)
 {
     RaiseException(FIRST_CHANCE_EXCEPTION_CODE, 0, 0, NULL);

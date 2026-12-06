@@ -39,6 +39,7 @@ import sys
 import subprocess
 import os.path
 import re
+import shlex
 import tempfile
 import threading
 
@@ -110,11 +111,18 @@ def test(catchsegvExe, testExe, testSrc):
 
     result = True
 
+    # Extra catchsegv options, from a `// CATCHSEGV_OPTIONS: ...` annotation
+    catchsegvOptions = []
+    optionsRe = re.compile(r'^// CATCHSEGV_OPTIONS:\s+(.*)$')
+    for line in open(testSrc, 'rt', encoding='utf-8'):
+        mo = optionsRe.match(line.rstrip('\n'))
+        if mo:
+            catchsegvOptions += shlex.split(mo.group(1))
+
     cmd = [
         catchsegvExe,
-        # XXX: This causes races on stderr output with seh_handled
-        #'-v',
         '-t', '30',
+    ] + catchsegvOptions + [
         '--',
         testExe
     ]

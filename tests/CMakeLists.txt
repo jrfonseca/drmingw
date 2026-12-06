@@ -330,11 +330,20 @@ add_executable (test_drmingw
 target_include_directories (test_drmingw PRIVATE
     ${CMAKE_SOURCE_DIR}/src/drmingw
 )
-add_dependencies (test_drmingw drmingw)
+target_link_libraries (test_drmingw PRIVATE shell32)
+
+# The debuggee, which is also built as a test app helper (see apps.cmake)
+add_executable (test_drmingw_child
+    apps/test_drmingw_child.cpp
+)
+target_include_directories (test_drmingw_child PRIVATE apps)
+target_link_libraries (test_drmingw_child PRIVATE shell32)
+
+add_dependencies (test_drmingw drmingw test_drmingw_child)
 add_dependencies (check test_drmingw)
 add_test (
     NAME test_drmingw
-    COMMAND test_drmingw
+    COMMAND test_drmingw $<TARGET_FILE:test_drmingw_child> $<TARGET_FILE:drmingw>
     WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
 )
 
@@ -348,9 +357,11 @@ add_test (
 
 find_package (Python3 COMPONENTS Interpreter)
 
+# The debuggee, which is also built as a test app helper (see apps.cmake)
 add_executable (test_catchsegv_app
-    test_catchsegv_app.cpp
+    apps/test_catchsegv_app.cpp
 )
+target_include_directories (test_catchsegv_app PRIVATE apps)
 
 add_executable (test_catchsegv_dmp
     test_catchsegv_dmp.cpp
@@ -366,7 +377,6 @@ set (CATCHSEGV_TESTS
     no_command_line
     create_process_failure
     argument_quoting
-    verbose
     debug
     first_chance
     quiet

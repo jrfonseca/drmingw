@@ -20,6 +20,10 @@
 
 '''Test catchsegv.exe command line options not exercised by tests/apps/test.py.
 
+The tests which reach inside the debuggee (minidumps, dialogs, child
+processes) also run with the test_catchsegv_app.exe built along with each
+test app build, for other toolchains and architectures (see tests/apps.cmake.)
+
 This script runs natively, while the Windows executables it spawns are run
 through the given emulator (e.g., Wine) when cross-compiling.
 
@@ -191,18 +195,6 @@ class Tester:
             self.diagnostic('expected %r' % args)
             self.diagnostic('got      %r' % echoed)
 
-    def testVerbose(self, cwd):
-        description = 'catchsegv -v'
-        result = self.catchsegv(['-v'], ['crash'], cwd)
-        self.checkExitCode(result, EXCEPTION_ACCESS_VIOLATION, description)
-        for pattern in (
-            r'^CREATE_PROCESS PID=\d+ TID=\d+ ',
-            r'^LOAD_DLL PID=\d+ TID=\d+ ',
-            r'^EXCEPTION PID=\d+ TID=\d+ ExceptionCode=0xc0000005 dwFirstChance=0$',
-            r'^EXIT_PROCESS PID=\d+ TID=\d+ ',
-        ):
-            self.checkLine(result, pattern, description)
-
     def testDebug(self, cwd):
         description = 'catchsegv -d'
         result = self.catchsegv(['-d'], ['crash'], cwd)
@@ -210,20 +202,11 @@ class Tester:
         self.checkLine(result, r'!FaultingFunction\+0x', description)
 
     def testFirstChance(self, cwd):
-        pattern = r'!RaiseFirstChanceException\+0x'
-
+        # tests/apps/first_chance.c checks the stack is dumped with -1
         description = 'catchsegv without -1'
         result = self.catchsegv([], ['first_chance'], cwd)
         self.checkExitCode(result, 0, description)
-        self.checkLine(result, pattern, description, present=False)
-
-        description = 'catchsegv -1'
-        result = self.catchsegv(['-1'], ['first_chance'], cwd)
-        self.checkExitCode(result, 0, description)
-        self.checkLine(result, r'^test_catchsegv_app\.exe caused an Unknown \[0xE0000001\] Exception',
-                       description)
-        self.checkLine(result, pattern, description)
-        self.checkLine(result, r'^survived first chance exception$', description, stream='stdout')
+        self.checkLine(result, r'!RaiseFirstChanceException\+0x', description, present=False)
 
     def testQuiet(self, cwd):
         pattern = r'^test_catchsegv_app: OutputDebugString marker$'

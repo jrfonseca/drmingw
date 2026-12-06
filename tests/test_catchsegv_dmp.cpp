@@ -73,21 +73,56 @@ main(int argc, char **argv)
         printf("ExceptionCode=0x%08lx\n", (unsigned long)record.ExceptionCode);
         printf("ExceptionAddress=0x%llx\n", (unsigned long long)record.ExceptionAddress);
 
-        const MINIDUMP_LOCATION_DESCRIPTOR &loc = pException->ThreadContext;
-        if (loc.Rva && loc.DataSize >= sizeof(CONTEXT) &&
-            (ULONG64)loc.Rva + loc.DataSize <= dwFileSize) {
-            const CONTEXT *pContext = reinterpret_cast<const CONTEXT *>(pBase + loc.Rva);
-#if defined(__x86_64__)
-            unsigned long long pc = pContext->Rip;
-#elif defined(__i386__)
-            unsigned long long pc = pContext->Eip;
-#elif defined(__aarch64__)
-            unsigned long long pc = pContext->Pc;
-#else
-#error "unsupported architecture"
-#endif
-            printf("ContextPC=0x%llx\n", pc);
+        // The dump may be of a process of another architecture than this
+        // program's (e.g., a 32-bit process dumped by a 64-bit catchsegv), so
+        // find the program counter's offset in the thread context from the
+        // dump's processor architecture.
+        ULONG cbPcOffset = 0;
+        PMINIDUMP_DIRECTORY pSysDir = NULL;
+        PVOID pSysStream = NULL;
+        ULONG cbSysStream = 0;
+        if (MiniDumpReadDumpStream((PVOID)pBase, SystemInfoStream, &pSysDir, &pSysStream,
+                                   &cbSysStream) &&
+            cbSysStream >= sizeof(MINIDUMP_SYSTEM_INFO)) {
+            USHORT wArch =
+                static_cast<const MINIDUMP_SYSTEM_INFO *>(pSysStream)->ProcessorArchitecture;
+            printf("ProcessorArchitecture=%u\n", wArch);
+            switch (wArch) {
+            case PROCESSOR_ARCHITECTURE_INTEL:
+                cbPcOffset = 0xb8; // Eip
+                break;
+            case PROCESSOR_ARCHITECTURE_AMD64:
+                cbPcOffset = 0xf8; // Rip
+                break;
+            case PROCESSOR_ARCHITECTURE_ARM64:
+                cbPcOffset = 0x108; // Pc
+                break;
+            default:
+                fprintf(stderr, "error: unsupported processor architecture %u\n", wArch);
+                ret = EXIT_FAILURE;
+                break;
+            }
         } else {
+            fprintf(stderr, "error: no system info stream\n");
+            ret = EXIT_FAILURE;
+        }
+
+        const MINIDUMP_LOCATION_DESCRIPTOR &loc = pException->ThreadContext;
+        if (cbPcOffset && loc.Rva && loc.DataSize >= cbPcOffset + sizeof(ULONG64) &&
+            (ULONG64)loc.Rva + loc.DataSize <= dwFileSize) {
+            unsigned long long pc = 0;
+            const BYTE *pPc = pBase + loc.Rva + cbPcOffset;
+            if (cbPcOffset == 0xb8) {
+                DWORD dwPc;
+                memcpy(&dwPc, pPc, sizeof dwPc);
+                pc = dwPc;
+            } else {
+                ULONG64 ullPc;
+                memcpy(&ullPc, pPc, sizeof ullPc);
+                pc = ullPc;
+            }
+            printf("ContextPC=0x%llx\n", pc);
+        } else if (cbPcOffset) {
             fprintf(stderr, "error: no thread context in exception stream\n");
             ret = EXIT_FAILURE;
         }

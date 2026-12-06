@@ -18,17 +18,17 @@
 
 
 /*
- * End-to-end test of drmingw.exe acting as a JIT debugger.
+ * End-to-end test of drmingw.exe acting as a JIT debugger:
  *
- * The same executable runs in two roles:
+ *   test_drmingw.exe [--no-ui] <path/to/test_drmingw_child.exe> <path/to/drmingw.exe>
  *
- * - child (`test_drmingw.exe child`): crashes, and from its unhandled
- *   exception filter spawns `drmingw.exe -p <pid> -e <event>` the same way
- *   the system does when drmingw is registered as the AeDebug debugger.
+ * spawns the child (see tests/apps/test_drmingw_child.cpp), which crashes and
+ * launches drmingw to attach to itself, waits for drmingw to terminate it,
+ * then locates drmingw's window, and checks the stack trace it shows.
  *
- * - driver (no arguments): spawns the child, waits for drmingw to terminate
- *   it, then locates drmingw's window, checks the stack trace it shows, and
- *   drives the Select All, Save As, About and Exit menu commands.
+ * Unless --no-ui is given, it then drives the Select All, Save As, About and
+ * Exit menu commands.  These don't depend on the debuggee, so needn't be
+ * tested with children built by every toolchain and for every architecture.
  */
 
 
@@ -45,6 +45,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <richedit.h>
+#include <shellapi.h>
 
 #include "resource.h" // drmingw's
 
@@ -59,84 +60,6 @@
 // dialog sometimes ignores the file name or OK, so it's disabled until proven
 // solid.
 #define TEST_SAVE_AS 1
-
-
-/*
- * Child
- */
-
-static int *volatile g_pNull = nullptr;
-
-
-static __attribute__((noinline)) void
-FaultingFunction(void)
-{
-    *g_pNull = 0;
-}
-
-
-static LONG WINAPI
-jitFilter(PEXCEPTION_POINTERS pExceptionInfo)
-{
-    (void)pExceptionInfo;
-
-    // Mimic what the system does with the AeDebug "Debugger" command line:
-    // create an inheritable event, launch the debugger with our process ID and
-    // the event handle, and wait for the debugger to signal it once attached.
-    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
-    HANDLE hEvent = CreateEventW(&sa, TRUE, FALSE, NULL);
-    if (!hEvent) {
-        fprintf(stderr, "child: CreateEvent failed (%lu)\n", GetLastError());
-        ExitProcess(EXIT_FAILURE);
-    }
-
-    wchar_t szCommand[256];
-    _snwprintf(szCommand, _countof(szCommand), L"drmingw.exe -p %lu -e %Iu",
-               GetCurrentProcessId(), (UINT_PTR)hEvent);
-    szCommand[_countof(szCommand) - 1] = L'\0';
-
-    STARTUPINFOW si = {};
-    si.cb = sizeof si;
-    PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(NULL, szCommand, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
-        fprintf(stderr, "child: CreateProcess(\"%ls\") failed (%lu)\n", szCommand,
-                GetLastError());
-        ExitProcess(EXIT_FAILURE);
-    }
-    CloseHandle(pi.hThread);
-
-    HANDLE handles[2] = {hEvent, pi.hProcess};
-    DWORD dwRet = WaitForMultipleObjects(2, handles, FALSE, TIMEOUT_MS);
-    if (dwRet != WAIT_OBJECT_0) {
-        fprintf(stderr, "child: drmingw failed to attach (%lu)\n", dwRet);
-        ExitProcess(EXIT_FAILURE);
-    }
-    CloseHandle(pi.hProcess);
-    CloseHandle(hEvent);
-
-    // The real JIT returns EXCEPTION_CONTINUE_SEARCH here, but from a
-    // user-installed top-level filter that would make UnhandledExceptionFilter
-    // proceed to launch the registered AeDebug debugger (or winedbg on Wine).
-    // Instead re-execute the faulting instruction: now that a debugger is
-    // attached, the exception goes to drmingw as first chance, and, since
-    // UnhandledExceptionFilter returns EXCEPTION_CONTINUE_SEARCH when it
-    // detects a debugger, as second chance too, whereupon drmingw terminates
-    // this process.
-    return EXCEPTION_CONTINUE_EXECUTION;
-}
-
-
-static int
-child(void)
-{
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-    SetUnhandledExceptionFilter(jitFilter);
-
-    FaultingFunction();
-
-    fprintf(stderr, "child: unexpectedly survived the fault\n");
-    return EXIT_FAILURE;
-}
 
 
 /*
@@ -521,7 +444,7 @@ normalizeNewlines(const std::wstring &text)
 
 
 static void
-testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess)
+testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess, bool bUi)
 {
     bool ok;
 
@@ -542,7 +465,7 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess)
     }
 
     // drmingw dumps both the first and the second chance exceptions
-    static const wchar_t szException[] = L"test_drmingw.exe caused an Access Violation";
+    static const wchar_t szException[] = L"test_drmingw_child.exe caused an Access Violation";
     std::wstring text = waitForText(hEdit, L"Modules:", 2);
     fprintf(stdout, "%ls\n", text.c_str());
     fflush(stdout);
@@ -550,11 +473,15 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess)
     ok = countOccurrences(text, szException) == 2;
     test_line(ok, "exception description");
 
-    ok = countOccurrences(text, L"test_drmingw.exe!FaultingFunction") == 2;
+    ok = countOccurrences(text, L"test_drmingw_child.exe!FaultingFunction") == 2;
     test_line(ok, "faulting function in stack trace");
 
-    ok = text.find(L"test_drmingw.cpp") != std::wstring::npos;
+    ok = text.find(L"test_drmingw_child.cpp") != std::wstring::npos;
     test_line(ok, "source file in stack trace");
+
+    if (!bUi) {
+        return;
+    }
 
     // Edit > Select All
     SendMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_EDIT_SELECTALL, 0), 0);
@@ -645,16 +572,39 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess)
 }
 
 
-static int
-driver(void)
+static void
+usage(void)
+{
+    fprintf(stderr, "usage: test_drmingw.exe [--no-ui] <path/to/test_drmingw_child.exe> "
+                    "<path/to/drmingw.exe>\n");
+    exit(EXIT_FAILURE);
+}
+
+
+int
+main(void)
 {
     bool ok;
 
-    wchar_t szModule[MAX_PATH];
-    GetModuleFileNameW(NULL, szModule, _countof(szModule));
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) {
+        usage();
+    }
+    bool bUi = true;
+    int i = 1;
+    if (i < argc && wcscmp(argv[i], L"--no-ui") == 0) {
+        bUi = false;
+        ++i;
+    }
+    if (argc - i != 2) {
+        usage();
+    }
+    const wchar_t *szChild = argv[i];
+    const wchar_t *szDrMingw = argv[i + 1];
 
-    wchar_t szCommand[MAX_PATH + 32];
-    _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" child", szModule);
+    wchar_t szCommand[2 * MAX_PATH + 8];
+    _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" \"%ls\"", szChild, szDrMingw);
     szCommand[_countof(szCommand) - 1] = L'\0';
 
     STARTUPINFOW si = {};
@@ -689,24 +639,14 @@ driver(void)
                         FALSE, dwDrMingwProcessId);
         test_line(hDrMingwProcess != NULL, "OpenProcess(drmingw)");
         if (hDrMingwProcess) {
-            testWindow(dwDrMingwProcessId, hDrMingwProcess);
+            testWindow(dwDrMingwProcessId, hDrMingwProcess, bUi);
             if (WaitForSingleObject(hDrMingwProcess, 0) != WAIT_OBJECT_0) {
                 TerminateProcess(hDrMingwProcess, EXIT_FAILURE);
+                WaitForSingleObject(hDrMingwProcess, TIMEOUT_MS);
             }
             CloseHandle(hDrMingwProcess);
         }
     }
 
     test_exit();
-}
-
-
-int
-main(int argc, char **argv)
-{
-    if (argc == 2 && strcmp(argv[1], "child") == 0) {
-        return child();
-    }
-
-    return driver();
 }
