@@ -225,6 +225,136 @@ pe_find_symbol(struct mgwhelp_module *module,
 }
 
 
+/*
+ * Get a pointer to Size bytes at the given RVA within the module's file
+ * mapping, or NULL when not entirely within one section's raw data.
+ */
+static PBYTE
+pe_rva_to_ptr(struct mgwhelp_module *module, PIMAGE_NT_HEADERS pNtHeaders, DWORD Rva, SIZE_T Size)
+{
+    PIMAGE_SECTION_HEADER pSection = IMAGE_FIRST_SECTION(pNtHeaders);
+    for (WORD i = 0; i < pNtHeaders->FileHeader.NumberOfSections; ++i, ++pSection) {
+        if (Rva >= pSection->VirtualAddress &&
+            Rva - pSection->VirtualAddress <= pSection->SizeOfRawData &&
+            Size <= pSection->SizeOfRawData - (Rva - pSection->VirtualAddress)) {
+            SIZE_T FileOffset = (SIZE_T)pSection->PointerToRawData + (Rva - pSection->VirtualAddress);
+            if (FileOffset > module->nFileSize || Size > module->nFileSize - FileOffset) {
+                return NULL;
+            }
+            return module->lpFileBase + FileOffset;
+        }
+    }
+    return NULL;
+}
+
+
+/*
+ * Find the nearest DLL export preceding the given address, like DbgHelp does
+ * for modules without symbols.  Wine's DbgHelp only matches an export's exact
+ * address, which is rarely useful for stack traces.
+ */
+static BOOL
+pe_find_export(struct mgwhelp_module *module,
+               DWORD64 Addr,
+               ULONG MaxSymbolNameLen,
+               LPSTR pSymbolName,
+               PDWORD64 pDisplacement)
+{
+    PBYTE lpFileBase = module->lpFileBase;
+    PIMAGE_DOS_HEADER pDosHeader = (PIMAGE_DOS_HEADER)lpFileBase;
+    PIMAGE_NT_HEADERS pNtHeaders = (PIMAGE_NT_HEADERS)(lpFileBase + pDosHeader->e_lfanew);
+
+    PIMAGE_DATA_DIRECTORY pDataDirectory;
+    DWORD NumberOfRvaAndSizes;
+    switch (pNtHeaders->OptionalHeader.Magic) {
+    case IMAGE_NT_OPTIONAL_HDR32_MAGIC: {
+        PIMAGE_OPTIONAL_HEADER32 pOptionalHeader32 =
+            (PIMAGE_OPTIONAL_HEADER32)&pNtHeaders->OptionalHeader;
+        pDataDirectory = pOptionalHeader32->DataDirectory;
+        NumberOfRvaAndSizes = pOptionalHeader32->NumberOfRvaAndSizes;
+        break;
+    }
+    case IMAGE_NT_OPTIONAL_HDR64_MAGIC: {
+        PIMAGE_OPTIONAL_HEADER64 pOptionalHeader64 =
+            (PIMAGE_OPTIONAL_HEADER64)&pNtHeaders->OptionalHeader;
+        pDataDirectory = pOptionalHeader64->DataDirectory;
+        NumberOfRvaAndSizes = pOptionalHeader64->NumberOfRvaAndSizes;
+        break;
+    }
+    default:
+        return FALSE;
+    }
+    if (NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_EXPORT) {
+        return FALSE;
+    }
+    DWORD ExportDirRva = pDataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
+    DWORD ExportDirSize = pDataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].Size;
+    if (!ExportDirRva || !ExportDirSize) {
+        return FALSE;
+    }
+
+    PIMAGE_EXPORT_DIRECTORY pExportDir = (PIMAGE_EXPORT_DIRECTORY)pe_rva_to_ptr(
+        module, pNtHeaders, ExportDirRva, sizeof(IMAGE_EXPORT_DIRECTORY));
+    if (!pExportDir) {
+        return FALSE;
+    }
+    PDWORD pFunctions = (PDWORD)pe_rva_to_ptr(module, pNtHeaders, pExportDir->AddressOfFunctions,
+                                              pExportDir->NumberOfFunctions * sizeof(DWORD));
+    PDWORD pNames = (PDWORD)pe_rva_to_ptr(module, pNtHeaders, pExportDir->AddressOfNames,
+                                          pExportDir->NumberOfNames * sizeof(DWORD));
+    PWORD pOrdinals = (PWORD)pe_rva_to_ptr(module, pNtHeaders, pExportDir->AddressOfNameOrdinals,
+                                           pExportDir->NumberOfNames * sizeof(WORD));
+    if (!pFunctions || !pNames || !pOrdinals) {
+        return FALSE;
+    }
+
+    DWORD64 Rva = Addr - module->image_base_vma;
+    DWORD64 Displacement = ~(DWORD64)0;
+    DWORD NameIndex = 0;
+    BOOL bRet = FALSE;
+    for (DWORD i = 0; i < pExportDir->NumberOfNames; ++i) {
+        // Names are sorted alphabetically, and map to functions via ordinals
+        WORD Ordinal = pOrdinals[i];
+        if (Ordinal >= pExportDir->NumberOfFunctions) {
+            continue;
+        }
+        DWORD FunctionRva = pFunctions[Ordinal];
+        // Skip forwarders, whose RVA points to a string within the export
+        // directory, e.g., "NTDLL.RtlAllocateHeap"
+        if (!FunctionRva ||
+            (FunctionRva >= ExportDirRva && FunctionRva - ExportDirRva < ExportDirSize)) {
+            continue;
+        }
+        if (FunctionRva <= Rva && Rva - FunctionRva < Displacement) {
+            Displacement = Rva - FunctionRva;
+            NameIndex = i;
+            bRet = TRUE;
+        }
+    }
+    if (!bRet) {
+        return FALSE;
+    }
+
+    LPCSTR pName = (LPCSTR)pe_rva_to_ptr(module, pNtHeaders, pNames[NameIndex], 1);
+    if (!pName) {
+        return FALSE;
+    }
+    SIZE_T MaxLen = module->lpFileBase + module->nFileSize - (PBYTE)pName;
+    if (MaxLen > MaxSymbolNameLen - 1) {
+        MaxLen = MaxSymbolNameLen - 1;
+    }
+    SIZE_T Len = strnlen(pName, MaxLen);
+    memcpy(pSymbolName, pName, Len);
+    pSymbolName[Len] = '\0';
+
+    if (pDisplacement) {
+        *pDisplacement = Displacement;
+    }
+
+    return TRUE;
+}
+
+
 static struct mgwhelp_module *
 mgwhelp_module_create(struct mgwhelp_process *process, HANDLE hFile, PCWSTR ImageName, DWORD64 Base)
 {
@@ -712,7 +842,41 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
         }
     }
 
-    return SymFromAddrW(hProcess, Address, Displacement, Symbol);
+    // DbgHelp reads PDBs, so must come before DLL exports.  Native DbgHelp
+    // resorts to the nearest preceding export by itself, but Wine's doesn't.
+    if (SymFromAddrW(hProcess, Address, Displacement, Symbol)) {
+        return TRUE;
+    }
+
+    if (module && module->lpFileBase) {
+        char symbol_name[1024];
+        DWORD64 ExportDisplacement = 0;
+        if (pe_find_export(module, Offset, _countof(symbol_name), symbol_name,
+                           &ExportDisplacement)) {
+            const char *name = symbol_name;
+            if (dwOptions & SYMOPT_UNDNAME) {
+                char *output_buffer = demangle(symbol_name, UNDNAME_NAME_ONLY);
+                if (output_buffer) {
+                    name = output_buffer;
+                }
+            }
+            Symbol->NameLen =
+                MultiByteToWideChar(CP_ACP, 0, name, -1, Symbol->Name, Symbol->MaxNameLen);
+            if (name != symbol_name) {
+                free((void *)name);
+            }
+            // Let callers tell apart symbols merely derived from DLL exports
+            Symbol->Flags = SYMFLAG_EXPORT;
+            Symbol->ModBase = module->Base;
+            Symbol->Address = Address - ExportDisplacement;
+            if (Displacement) {
+                *Displacement = ExportDisplacement;
+            }
+            return TRUE;
+        }
+    }
+
+    return FALSE;
 }
 
 
