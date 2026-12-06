@@ -25,54 +25,42 @@
  *
  **************************************************************************/
 
-#include <stdio.h>
-#include <limits.h>
-
-#include "wine.h"
+#include <windows.h>
 
 
-static double factorial(int depth, void *inBuf)
+/*
+ * Overflow the stack by touching it a page at a time below the stack pointer,
+ * without moving it, as the stack probes (e.g., __chkstk, for _alloca, see
+ * https://devblogs.microsoft.com/oldnewthing/20200609-00/?p=103847) do,
+ * rather than by deep recursion.
+ *
+ * Touching the guard page grows the stack until it runs out of its reserve,
+ * but the overflow is then raised while the stack pointer is still high,
+ * leaving the rest of the stack to dispatch the exception, and to run the
+ * handlers, whereas deep recursion leaves next to nothing, which the process
+ * doesn't reliably recover from.  Doing it here rather than through _alloca
+ * also makes the overflow fault here, rather than in the stack probe, which
+ * has no unwind information to walk the stack from.
+ */
+static __declspec(noinline) void
+overflow(void)
 {
-    char buf[1024];
-    if (depth) {
-        return depth * factorial(depth - 1, buf);
-    } else {
-        return 1;
+    volatile char top = 0;
+    volatile char *p = &top;
+    for (;;) {
+        p -= 4096;
+        *p = 0;
     }
-}
-
-
-static LONG CALLBACK
-unhandledExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo)
-{
-    PEXCEPTION_RECORD pExceptionRecord = pExceptionInfo->ExceptionRecord;
-    DWORD ExceptionCode = pExceptionRecord->ExceptionCode;
-    if (ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
-        TerminateProcess(GetCurrentProcess(), EXCEPTION_STACK_OVERFLOW);
-    }
-    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 
 int main()
 {
-    // Wine exits with status 0, and without giving the debugger 2nd chance.
-    if (insideWine()) {
-#ifdef _WIN64
-        // unhandledExceptionHandler never gets called
-        return EXIT_SKIP;
-#endif
-        AddVectoredExceptionHandler(0, unhandledExceptionHandler);
-    }
-
-    int x = INT_MAX;
-    printf("factorial(%i) = %g\n", x, factorial(x, NULL));
+    overflow();
 
     return 0;
 }
 
-// CHECK_STDERR: /  stack_overflow\.exe\!factorial\+0x[0-9a-f]+  \[.*\bstack_overflow\.c:38\]/
-// CHECK_STDERR: /  stack_overflow\.exe\!main\+0x[0-9a-f]+  \[.*\bstack_overflow\.c:69\]/
-// Occasionally, on 64-bit Windows, ntdll runs out of stack while dispatching
-// the stack overflow exception, faulting with an access violation instead.
-// CHECK_EXIT_CODE: 0xc00000fd|0xc0000005
+// CHECK_STDERR: /  stack_overflow\.exe\!overflow\+0x[0-9a-f]+  \[.*\bstack_overflow\.c:52\]/
+// CHECK_STDERR: /  stack_overflow\.exe\!main\+0x[0-9a-f]+  \[.*\bstack_overflow\.c:59\]/
+// CHECK_EXIT_CODE: 0xc00000fd
