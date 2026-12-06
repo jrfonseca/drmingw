@@ -407,9 +407,31 @@ if (Python3_Interpreter_FOUND)
         set_tests_properties (test_catchsegv_${CATCHSEGV_TEST} PROPERTIES SKIP_RETURN_CODE 77)
     endforeach ()
 
+    #
+    # test_drmingw_install
+    #
+    # Changes the machine-wide JIT debugger, so it only runs under Wine or in
+    # CI, and serially, lest a crash in another test lands on it.
+    #
+
+    math (EXPR DRMINGW_BITS "${CMAKE_SIZEOF_VOID_P} * 8")
+    add_dependencies (check drmingw)
+    add_test (
+        NAME test_drmingw_install
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_drmingw_install.py
+            "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
+            --bits=${DRMINGW_BITS}
+            $<TARGET_FILE:drmingw>
+    )
+    set_tests_properties (test_drmingw_install PROPERTIES
+        SKIP_RETURN_CODE 77
+        RUN_SERIAL TRUE
+    )
+
     include (apps.cmake)
 else ()
-    message (WARNING "Python 3 not found: test_catchsegv and test apps disabled")
+    message (WARNING "Python 3 not found: test_catchsegv, test_drmingw_install and test apps disabled")
 endif ()
 
 

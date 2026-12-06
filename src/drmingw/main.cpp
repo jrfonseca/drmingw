@@ -17,7 +17,9 @@
  */
 
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <wchar.h>
 
 #include <string>
 
@@ -39,6 +41,7 @@
 static int process_id_given = 0; /* Whether process-id was given.  */
 static int install_given = 0;    /* Whether install was given.  */
 static int uninstall_given = 0;  /* Whether uninstall was given.  */
+static int unattended_given = 0; /* Whether unattended was given.  */
 
 
 static void
@@ -55,6 +58,7 @@ help(void)
                 L"  -V, --version\tPrint version and exit\r\n"
                 L"  -i, --install\tInstall as the default JIT debugger\r\n"
                 L"  -u, --uninstall\tUninstall\r\n"
+                L"  --unattended\tDon't show message boxes when installing or uninstalling\r\n"
                 L"  -pLONG, --process-id=LONG\r\n"
                 L"\t\tAttach to the process with the given identifier\r\n"
                 L"  -eLONG, --event=LONG\r\n"
@@ -63,6 +67,22 @@ help(void)
                 L"  -v, --verbose\tVerbose output\r\n"
                 L"  -d, --debug\tDebug output\r\n",
                 L"" PACKAGE, MB_OK | MB_ICONINFORMATION);
+}
+
+
+// Report the outcome of installing or uninstalling, which, if unattended, means
+// writing errors to stderr, and nothing on success.
+static void
+report(UINT uType, LPCWSTR lpText)
+{
+    if (unattended_given) {
+        if (uType != MB_ICONINFORMATION) {
+            fwprintf(stderr, L"drmingw: error: %ls\n", lpText);
+            fflush(stderr);
+        }
+    } else {
+        MessageBoxW(NULL, lpText, L"DrMingw", MB_OK | uType);
+    }
 }
 
 
@@ -209,6 +229,7 @@ wmain(int argc, wchar_t **argv)
                                                      {L"version", 0, NULL, 'V'},
                                                      {L"install", 0, NULL, 'i'},
                                                      {L"uninstall", 0, NULL, 'u'},
+                                                     {L"unattended", 0, NULL, 'U'},
                                                      {L"process-id", 1, NULL, 'p'},
                                                      {L"event", 1, NULL, 'e'},
                                                      {L"tid", 1, NULL, 't'},
@@ -241,23 +262,15 @@ wmain(int argc, wchar_t **argv)
             return 0;
 
         case 'i': /* Install as the default JIT debugger.  */
-            if (uninstall_given) {
-                MessageBoxW(NULL,
-                            L"conficting options `--uninstall' (`-u') and `--install' (`-i')",
-                            L"" PACKAGE, MB_OK | MB_ICONSTOP);
-                return 0;
-            }
             install_given = 1;
             break;
 
         case 'u': /* Uninstall.  */
-            if (install_given) {
-                MessageBoxW(NULL,
-                            L"conficting options `--install' (`-i') and `--uninstall' (`-u')",
-                            L"" PACKAGE, MB_OK | MB_ICONSTOP);
-                return 0;
-            }
             uninstall_given = 1;
+            break;
+
+        case 'U': /* Don't show message boxes when installing or uninstalling.  */
+            unattended_given = 1;
             break;
 
         case 'p': /* Attach to the process with the given identifier.  */
@@ -316,6 +329,11 @@ wmain(int argc, wchar_t **argv)
         }
     }
 
+    if (install_given && uninstall_given) {
+        report(MB_ICONSTOP, L"conflicting options `--install' (`-i') and `--uninstall' (`-u')");
+        return 1;
+    }
+
     if (install_given) {
         DWORD dwRet = install(0);
 #if defined(_WIN64)
@@ -324,17 +342,16 @@ wmain(int argc, wchar_t **argv)
         }
 #endif
         if (dwRet != ERROR_SUCCESS) {
-            MessageBoxW(NULL,
-                        dwRet == ERROR_ACCESS_DENIED
-                            ? L"You must have administrator privileges to install Dr. Mingw as the "
-                              L"default application debugger"
-                            : L"Unexpected error when trying to install Dr. Mingw as the default "
-                              L"application debugger",
-                        L"DrMingw", MB_OK | MB_ICONERROR);
+            report(MB_ICONERROR,
+                   dwRet == ERROR_ACCESS_DENIED
+                       ? L"You must have administrator privileges to install Dr. Mingw as the "
+                         L"default application debugger"
+                       : L"Unexpected error when trying to install Dr. Mingw as the default "
+                         L"application debugger");
             return 1;
         }
-        MessageBoxW(NULL, L"Dr. Mingw has been installed as the default application debugger",
-                    L"DrMingw", MB_OK | MB_ICONINFORMATION);
+        report(MB_ICONINFORMATION,
+               L"Dr. Mingw has been installed as the default application debugger");
         return 0;
     }
 
@@ -346,16 +363,15 @@ wmain(int argc, wchar_t **argv)
         }
 #endif
         if (dwRet != ERROR_SUCCESS) {
-            MessageBoxW(NULL,
-                        dwRet == ERROR_ACCESS_DENIED
-                            ? L"You must have administrator privileges to uninstall Dr. Mingw as "
-                              L"the default application debugger"
-                            : L"Unexpected error when trying to uninstall Dr. Mingw as the default "
-                              L"application debugger",
-                        L"DrMingw", MB_OK | MB_ICONERROR);
+            report(MB_ICONERROR,
+                   dwRet == ERROR_ACCESS_DENIED
+                       ? L"You must have administrator privileges to uninstall Dr. Mingw as "
+                         L"the default application debugger"
+                       : L"Unexpected error when trying to uninstall Dr. Mingw as the default "
+                         L"application debugger");
             return 1;
         }
-        MessageBoxW(NULL, L"Dr. Mingw has been uninstalled", L"DrMingw", MB_OK | MB_ICONINFORMATION);
+        report(MB_ICONINFORMATION, L"Dr. Mingw has been uninstalled");
         return 0;
     }
 

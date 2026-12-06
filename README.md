@@ -57,6 +57,7 @@ The following table describes the Dr. Mingw command-line options.  All command-l
 | **-V**         | **--version**          | Print version and exit |
 | **-i**         | **--install**          | Install as the default JIT debugger |
 | **-u**         | **--uninstall**        | Uninstall |
+|                | **--unattended**       | Don't show message boxes when installing or uninstalling, but report errors on stderr and through the exit code |
 | **-p** _pid_   | **--process-id=**_pid_ | Attach to the process with the given identifier |
 | **-e** _event_ | **--event=**_event_    | Signal an event after process is attached |
 | **-b**         | **--breakpoints**      | Treat breakpoints as exceptions |

@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+#
+# Copyright 2026 Jose Fonseca
+#
+# This library is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Lesser General Public
+# License as published by the Free Software Foundation; either
+# version 2.1 of the License.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public
+# License along with this library; if not, write to the Free Software
+# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+#
+
+
+'''Test installing and uninstalling drmingw.exe as the JIT debugger.
+
+As this changes the machine-wide AeDebug registry key, it only runs under Wine
+(which is assumed to use a dedicated prefix) or in CI (where the machine is
+thrown away), and is skipped otherwise.  The original AeDebug values are
+restored afterwards regardless.
+
+This script runs natively, while the Windows executables it spawns, drmingw.exe
+and reg.exe, are run through the given emulator (e.g., Wine) when
+cross-compiling.
+'''
+
+
+import argparse
+import ntpath
+import os
+import re
+import subprocess
+import sys
+
+
+# How long to wait for any command to finish, in case a message box shows up.
+TIMEOUT = 60
+
+# Exit code telling CTest the test was skipped (see SKIP_RETURN_CODE)
+EXIT_SKIP = 77
+
+AEDEBUG_KEY = r'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug'
+
+VALUE_NAMES = ('Debugger', 'Auto')
+
+DEBUGGER_RE = re.compile(r'^"(?P<path>[^"]+)" -p %ld -e %ld(?P<options>.*)$')
+
+
+class Result:
+
+    def __init__(self, exitCode, stdout, stderr):
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class Tester:
+
+    def __init__(self, options):
+        self.emulator = [arg for arg in options.emulator.split(';') if arg]
+        self.drmingw = os.path.abspath(options.drmingw)
+        # On WSL the emulator merely forwards to Windows.
+        self.wine = bool(self.emulator) and 'WSL_DISTRO_NAME' not in os.environ
+        # The registry views drmingw writes to: a 32-bit drmingw writes only
+        # to the 32-bit view, while a 64-bit one writes to both.
+        self.views = ['/reg:32'] if options.bits == 32 else ['/reg:64', '/reg:32']
+        self.testNo = 0
+        self.failures = 0
+
+    def ok(self, condition, description):
+        self.testNo += 1
+        if not condition:
+            self.failures += 1
+        sys.stdout.write('%s %u - %s\n' % ('ok' if condition else 'not ok', self.testNo,
+                                            description))
+        sys.stdout.flush()
+        return condition
+
+    def diagnostic(self, text):
+        for line in text.splitlines():
+            sys.stdout.write('# %s\n' % line)
+        sys.stdout.flush()
+
+    def run(self, args, quiet=False):
+        cmd = self.emulator + args
+        if not quiet:
+            self.diagnostic(' '.join(cmd))
+        try:
+            p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
+                               timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            self.diagnostic('time out (%u sec) exceeded' % TIMEOUT)
+            return Result(None, '', '')
+        stdout = p.stdout.decode('utf-8', 'replace')
+        stderr = p.stderr.decode('utf-8', 'replace')
+        if not quiet:
+            self.diagnostic(stdout)
+            self.diagnostic(stderr)
+        return Result(p.returncode, stdout, stderr)
+
+    def runDrMingw(self, args):
+        return self.run([self.drmingw, '--unattended'] + args)
+
+    def regQuery(self, name, view):
+        '''Return the value's data, or None if it doesn't exist.'''
+        result = self.run(['reg.exe', 'query', AEDEBUG_KEY, '/v', name, view], quiet=True)
+        if result.exitCode != 0:
+            return None
+        for line in result.stdout.splitlines():
+            fields = line.split(None, 2)
+            if len(fields) >= 2 and fields[0] == name and fields[1].startswith('REG_'):
+                return fields[2] if len(fields) > 2 else ''
+        raise Exception('failed to parse reg.exe output:\n' + result.stdout)
+
+    def regRestore(self, name, view, data):
+        if data is None:
+            args = ['delete', AEDEBUG_KEY, '/v', name, '/f', view]
+        else:
+            args = ['add', AEDEBUG_KEY, '/v', name, '/t', 'REG_SZ', '/d', data, '/f', view]
+        result = self.run(['reg.exe'] + args, quiet=True)
+        self.ok(result.exitCode == 0, 'restore %s %s' % (name, view))
+
+    def save(self):
+        return {(name, view): self.regQuery(name, view)
+                for view in self.views for name in VALUE_NAMES}
+
+    def restore(self, saved):
+        for (name, view), data in saved.items():
+            if self.regQuery(name, view) != data:
+                self.regRestore(name, view, data)
+
+    def checkSuccess(self, result, description):
+        self.ok(result.exitCode == 0, '%s exit code is 0 (got %r)' % (description,
+                                                                     result.exitCode))
+        # Wine may write diagnostics of its own (e.g. Fontconfig errors), so
+        # only look for drmingw's.
+        errors = [line for line in result.stderr.splitlines() if line.startswith('drmingw:')]
+        self.ok(not errors, '%s reports no errors (got %r)' % (description, errors))
+
+    def checkInstalled(self, options, description):
+        for view in self.views:
+            debugger = self.regQuery('Debugger', view)
+            mo = DEBUGGER_RE.match(debugger or '')
+            self.ok(mo is not None and ntpath.basename(mo.group('path')).lower() == 'drmingw.exe'
+                    and mo.group('options') == options,
+                    '%s sets Debugger %s (got %r)' % (description, view, debugger))
+            auto = self.regQuery('Auto', view)
+            self.ok(auto == '1', '%s sets Auto %s (got %r)' % (description, view, auto))
+
+    def checkUninstalled(self, description):
+        for view in self.views:
+            debugger = self.regQuery('Debugger', view)
+            self.ok(debugger == '', '%s clears Debugger %s (got %r)' % (description, view,
+                                                                        debugger))
+            # Auto is left as 1, its default (see uninstall() in main.cpp.)
+            auto = self.regQuery('Auto', view)
+            self.ok(auto == '1', '%s leaves Auto %s (got %r)' % (description, view, auto))
+
+    def testInstall(self):
+        self.checkSuccess(self.runDrMingw(['-i']), 'install')
+        self.checkInstalled('', 'install')
+
+    def testInstallOptions(self):
+        self.checkSuccess(self.runDrMingw(['-i', '-v', '-b', '-d']), 'install with options')
+        self.checkInstalled(' -v -b -d', 'install with options')
+
+    def testUninstall(self):
+        self.checkSuccess(self.runDrMingw(['-u']), 'uninstall')
+        self.checkUninstalled('uninstall')
+
+    def testUninstallAgain(self):
+        self.checkSuccess(self.runDrMingw(['-u']), 'uninstall again')
+        self.checkUninstalled('uninstall again')
+
+    def testConflict(self):
+        result = self.runDrMingw(['-i', '-u'])
+        self.ok(result.exitCode == 1, 'install and uninstall exit code is 1 (got %r)' %
+                result.exitCode)
+        self.ok('conflicting options' in result.stderr,
+                'install and uninstall reports the conflict on stderr')
+
+    def runTests(self):
+        saved = self.save()
+        self.diagnostic('saved %r' % saved)
+        try:
+            self.testInstall()
+            self.testInstallOptions()
+            self.testUninstall()
+            self.testUninstallAgain()
+            self.testInstall()
+            self.testConflict()
+        finally:
+            self.restore(saved)
+            restored = self.save()
+            self.ok(restored == saved, 'original AeDebug values restored (got %r)' % restored)
+        sys.stdout.write('1..%u\n' % self.testNo)
+        return 1 if self.failures else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--emulator', default='',
+                        help='semicolon separated command to run Windows executables with')
+    parser.add_argument('--bits', type=int, choices=(32, 64), default=64,
+                        help='whether drmingw.exe is a 32 or 64 bits executable')
+    parser.add_argument('drmingw', help='path to drmingw.exe')
+    options = parser.parse_args()
+
+    tester = Tester(options)
+    if not tester.wine and not os.environ.get('CI'):
+        sys.stdout.write('1..0 # SKIP changes the JIT debugger, so only runs under Wine or CI\n')
+        return EXIT_SKIP
+
+    return tester.runTests()
+
+
+if __name__ == '__main__':
+    sys.exit(main())
