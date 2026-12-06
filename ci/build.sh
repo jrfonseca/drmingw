@@ -23,28 +23,37 @@ python3 --version
 
 
 #
+# Build the test apps, which the main builds' tests run
+#
+
+gcc_version=$(compiler_major x86_64-w64-mingw32-gcc-win32)
+apps64=$BUILD_DIR/apps/gcc-$gcc_version-x86_64
+apps32=$BUILD_DIR/apps/gcc-$gcc_version-i686
+cmake_mingw64 -B $apps64 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build $apps64 --target all
+cmake_mingw32 -B $apps32 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build $apps32 --target all
+
+# Builds that catchsegv can't debug are skipped, so pass them all
+test_apps="$apps64;$apps32"
+
+
+#
 # Build
 #
 
-cmake_mingw64 -B $BUILD_DIR/mingw64 -S . -G Ninja -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_COVERAGE=$COVERAGE
-cmake_mingw32 -B $BUILD_DIR/mingw32 -S . -G Ninja -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_COVERAGE=$COVERAGE
+cmake_mingw64 -B $BUILD_DIR/mingw64 -S . -G Ninja -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps"
+cmake_mingw32 -B $BUILD_DIR/mingw32 -S . -G Ninja -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps"
 cmake --build $BUILD_DIR/mingw64 --target all
 cmake --build $BUILD_DIR/mingw32 --target all
 python3 tests/check_dynamic_linkage.py --objdump=x86_64-w64-mingw32-objdump --validate $BUILD_DIR/mingw64/bin/*.dll $BUILD_DIR/mingw64/bin/*.exe
 python3 tests/check_dynamic_linkage.py --objdump=i686-w64-mingw32-objdump --validate $BUILD_DIR/mingw32/bin/*.dll $BUILD_DIR/mingw32/bin/*.exe
 coverage_reset $BUILD_DIR/mingw64
 coverage_reset $BUILD_DIR/mingw32
-xwfb_run cmake --build $BUILD_DIR/mingw64 --target check
-xwfb_run cmake --build $BUILD_DIR/mingw32 --target check
-
-cmake_mingw64 -B $BUILD_DIR/apps/mingw64 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build $BUILD_DIR/apps/mingw64 --target all
-cmake_mingw32 -B $BUILD_DIR/apps/mingw32 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build $BUILD_DIR/apps/mingw32 --target all
 
 status=0
-xwfb_run python3 tests/apps/test.py -w $WINE "$@" $BUILD_DIR/mingw64/bin/catchsegv.exe $BUILD_DIR/apps/mingw64 $BUILD_DIR/apps/mingw32 || status=1
-xwfb_run python3 tests/apps/test.py -w $WINE "$@" $BUILD_DIR/mingw32/bin/catchsegv.exe $BUILD_DIR/apps/mingw32 || status=1
+xwfb_run cmake --build $BUILD_DIR/mingw64 --target check || status=1
+xwfb_run cmake --build $BUILD_DIR/mingw32 --target check || status=1
 
 coverage_report $BUILD_DIR/mingw64 x86_64-w64-mingw32-gcov-win32
 coverage_report $BUILD_DIR/mingw32 i686-w64-mingw32-gcov-win32

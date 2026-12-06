@@ -37,6 +37,26 @@ then
 	targets="$targets aarch64-w64-mingw32-clang"
 fi
 
+#
+# Build the test apps, which the main builds' tests run
+#
+
+test_apps=
+for target in $targets
+do
+	apps=$BUILD_DIR/apps/clang-$(compiler_major $target)-${target%%-*}
+	cmake_ -B $apps -S tests/apps -G Ninja --toolchain $PWD/ci/toolchain/$target.cmake -DCMAKE_BUILD_TYPE=Debug
+	cmake --build $apps --target all
+	# Builds that catchsegv can't debug are skipped, so pass them all
+	test_apps="$test_apps${test_apps:+;}$apps"
+done
+
+
+#
+# Build
+#
+
+status=0
 for target in $targets
 do
 	toolchain=$PWD/ci/toolchain/$target.cmake
@@ -50,20 +70,13 @@ do
 		;;
 	esac
 
-	cmake_ -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE
+	cmake_ -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps"
 	coverage_reset $BUILD_DIR/$target
 	# Tests that create windows need a display
-	xwfb_run cmake --build $BUILD_DIR/$target --target all --target check --target package
+	xwfb_run cmake --build $BUILD_DIR/$target --target all --target check --target package || status=1
 
 	python3 tests/check_dynamic_linkage.py --objdump="${target%%clang}objdump" --validate $BUILD_DIR/$target/bin/*.dll $BUILD_DIR/$target/bin/*.exe
-
-	cmake_ -B $BUILD_DIR/apps/$target -S tests/apps -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=Debug
-	cmake --build $BUILD_DIR/apps/$target --target all
 done
-
-status=0
-xwfb_run python3 tests/apps/test.py -w $WINE "$@" $BUILD_DIR/x86_64-w64-mingw32-clang/bin/catchsegv.exe $BUILD_DIR/apps/x86_64-w64-mingw32-clang $BUILD_DIR/apps/i686-w64-mingw32-clang || status=1
-xwfb_run python3 tests/apps/test.py -w $WINE "$@" $BUILD_DIR/i686-w64-mingw32-clang/bin/catchsegv.exe $BUILD_DIR/apps/i686-w64-mingw32-clang || status=1
 
 coverage_report $BUILD_DIR/x86_64-w64-mingw32-clang "llvm-cov gcov"
 coverage_report $BUILD_DIR/i686-w64-mingw32-clang "llvm-cov gcov"

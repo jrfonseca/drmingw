@@ -396,8 +396,10 @@ if (Python3_Interpreter_FOUND)
         )
         set_tests_properties (test_catchsegv_${CATCHSEGV_TEST} PROPERTIES SKIP_RETURN_CODE 77)
     endforeach ()
+
+    include (apps.cmake)
 else ()
-    message (WARNING "Python 3 not found: test_catchsegv disabled")
+    message (WARNING "Python 3 not found: test_catchsegv and test apps disabled")
 endif ()
 
 

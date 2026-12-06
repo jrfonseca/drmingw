@@ -6,13 +6,17 @@ cmake_ () {
 	test "$1" = "-B"
 	if test -f "$2/CMakeCache.txt"
 	then
-		# Reconfigure existing build trees only if ENABLE_COVERAGE changed
-		local arg
+		# Reconfigure existing build trees only if ENABLE_COVERAGE or
+		# TEST_APPS changed
+		local arg name value
 		for arg in "$@"
 		do
 			case "$arg" in
-			-DENABLE_COVERAGE=*)
-				if ! grep -qx "ENABLE_COVERAGE:BOOL=${arg#-DENABLE_COVERAGE=}" "$2/CMakeCache.txt"
+			-DENABLE_COVERAGE=*|-DTEST_APPS=*)
+				name=${arg#-D}
+				name=${name%%=*}
+				value=${arg#*=}
+				if ! grep -qxF -e "$name:BOOL=$value" -e "$name:STRING=$value" "$2/CMakeCache.txt"
 				then
 					set -x
 					cmake -B "$2" "$arg"
@@ -26,6 +30,13 @@ cmake_ () {
 		cmake "$@"
 	fi
 	set -x
+}
+
+# Major version of the given compiler, to name test app builds with
+compiler_major () {
+	local version
+	version=$("$1" -dumpversion)
+	echo "${version%%[!0-9]*}"
 }
 
 

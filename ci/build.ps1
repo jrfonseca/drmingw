@@ -132,6 +132,42 @@ Exec { cmake --version }
 (Get-Item "$DBGHELP_DIR\dbghelp.dll").VersionInfo.FileVersion
 
 #
+# Build the test apps, which the main build's tests run
+#
+
+# MinGW GCC
+$gccVersion = (gcc -dumpversion) -replace '[^0-9].*$', ''
+if ($target -eq "mingw64") {
+    $gccApps = "$buildRoot\apps\gcc-$gccVersion-x86_64"
+} else {
+    $gccApps = "$buildRoot\apps\gcc-$gccVersion-i686"
+}
+Exec { cmake "-S" tests\apps "-B" $gccApps -G "Ninja" "-DCMAKE_BUILD_TYPE=Debug" }
+Exec { cmake --build $gccApps }
+$testApps = @($gccApps)
+# MSVC 32-bits
+# https://github.com/microsoft/vswhere/wiki/Find-VC#powershell
+$product = & "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json | Select-Object -First 1
+$productVersion = [System.Version]$product.installationVersion
+if ($product.DisplayName -notmatch '^.* (?<year>\d\d\d\d)$') {
+	throw
+}
+$msvcYear = $Matches.year
+$generator = "Visual Studio $($productVersion.Major) $msvcYear"
+Write-Host "Using $generator"
+$msvc32Apps = "$buildRoot\apps\msvc-$msvcYear-x86"
+Exec { cmake "-S" tests\apps "-B" $msvc32Apps -G "$generator" -A Win32 }
+Exec { cmake --build $msvc32Apps --config Debug "--" /verbosity:minimal /maxcpucount }
+$testApps += $msvc32Apps
+if ($target -eq "mingw64") {
+    # MSVC 64-bits
+    $msvc64Apps = "$buildRoot\apps\msvc-$msvcYear-x86_64"
+    Exec { cmake "-S" tests\apps "-B" $msvc64Apps -G "$generator" -A x64 }
+    Exec { cmake --build $msvc64Apps --config Debug "--" /verbosity:minimal /maxcpucount }
+    $testApps += $msvc64Apps
+}
+
+#
 # Configure
 #
 $CMAKE_BUILD_TYPE = 'Debug'
@@ -143,7 +179,7 @@ if ($config) {
     $CMAKE_BUILD_TYPE = $config
 }
 $buildDir = "$buildRoot\$target"
-Exec { cmake "-S." "-B$buildDir" -G "Ninja" "-DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE" "-DENABLE_COVERAGE=$coverage" "-DWINDBG_DIR=$DBGHELP_DIR" }
+Exec { cmake "-S." "-B$buildDir" -G "Ninja" "-DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE" "-DENABLE_COVERAGE=$coverage" "-DWINDBG_DIR=$DBGHELP_DIR" "-DTEST_APPS=$($testApps -join ';')" }
 
 #
 # Build
@@ -160,31 +196,10 @@ $Env:CTEST_OUTPUT_ON_FAILURE = '1'
 if (!$Env:CTEST_PARALLEL_LEVEL) {
     $Env:CTEST_PARALLEL_LEVEL = [Environment]::ProcessorCount
 }
-Exec { cmake --build $buildDir --use-stderr --target test }
-
-# MinGW GCC
-Exec { cmake "-S" tests\apps "-B" "$buildRoot\apps\$target" -G "Ninja" "-DCMAKE_BUILD_TYPE=Debug" }
-Exec { cmake --build "$buildRoot\apps\$target" }
-# MSVC 32-bits
-# https://github.com/microsoft/vswhere/wiki/Find-VC#powershell
-$product = & "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json | Select-Object -First 1
-$productVersion = [System.Version]$product.installationVersion
-if ($product.DisplayName -notmatch '^.* (?<year>\d\d\d\d)$') {
-	throw
-}
-$generator = "Visual Studio $($productVersion.Major) $($Matches.year)"
-Write-Host "Using $generator"
-Exec { cmake "-S" tests\apps "-B" "$buildRoot\apps\msvc32" -G "$generator" -A Win32 }
-Exec { cmake --build "$buildRoot\apps\msvc32" --config Debug "--" /verbosity:minimal /maxcpucount }
-if ($target -eq "mingw64") {
-    # MSVC 64-bits
-    Exec { cmake -Stests\apps "-B$buildRoot\apps\msvc64" -G "$generator" -A x64 }
-    Exec { cmake --build "$buildRoot\apps\msvc64" --config Debug "--" /verbosity:minimal /maxcpucount }
-
-    Exec { python ci\spawndesk.py python tests\apps\test.py $buildDir\bin\catchsegv.exe "$buildRoot\apps\$target" "$buildRoot\apps\msvc32\Debug" "$buildRoot\apps\msvc64\Debug" }
-} else {
-    Exec { python ci\spawndesk.py python tests\apps\test.py $buildDir\bin\catchsegv.exe "$buildRoot\apps\$target" "$buildRoot\apps\msvc32\Debug" }
-}
+Exec { ctest --test-dir $buildDir --label-exclude apps }
+# Run the test apps on a background desktop, so the windows they create are
+# invisible.
+Exec { python ci\spawndesk.py ctest --test-dir $buildDir --label-regex apps }
 
 #
 # Code coverage

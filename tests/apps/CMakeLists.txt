@@ -9,12 +9,16 @@ project (drmingw-test-apps)
 
 include (CheckCSourceCompiles)
 
-unset (CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+# Put the executables directly in the build directory.  The generator
+# expression stops multi-config generators from appending a per-config
+# subdirectory.
+set (CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/$<0:>)
 unset (CMAKE_LIBRARY_OUTPUT_DIRECTORY)
 
 set (CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/../../cmake)
 
 include (StaticCRT)
+include (TargetArch)
 
 if (MINGW)
     check_c_source_compiles ("#include <windows.h>\nstruct _EXCEPTION_REGISTRATION_RECORD r; int main() { return 0; }" HAVE_EXCEPTION_REGISTRATION_RECORD)
@@ -86,11 +90,17 @@ endif ()
 
 add_definitions (-DEXIT_SKIP=125)
 
-macro (add_test_executable)
+# The apps, as `<target>:<source>` pairs, for the manifest.
+set (APPS)
+
+macro (add_test_executable TARGET)
     add_executable (${ARGV})
-    if (NOT ${CMAKE_SOURCE_DIR} STREQUAL ${CMAKE_CURRENT_SOURCE_DIR})
-        add_dependencies (check ${ARGV0})
-    endif ()
+    foreach (_source IN ITEMS ${ARGN})
+        if (_source MATCHES "\\.(c|cpp)$")
+            list (APPEND APPS "${TARGET}:${_source}")
+            break ()
+        endif ()
+    endforeach ()
 endmacro ()
 
 add_test_executable (_exit3 _exit3.c)
@@ -157,3 +167,43 @@ endif ()
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_compile_options (inline_ranges PRIVATE -O2 -gdwarf-4 -freorder-blocks-and-partition)
 endif ()
+
+
+#
+# Write a manifest describing these apps, which the main project reads (see
+# tests/apps.cmake) to run each app as a test.  Paths are relative (sources to
+# this directory, executables to the build directory), so that the build can
+# be moved or downloaded elsewhere.
+#
+
+target_arch (TARGET_ARCH)
+
+set (MANIFEST_APPS "")
+foreach (_app IN LISTS APPS)
+    string (FIND "${_app}" ":" _pos)
+    string (SUBSTRING "${_app}" 0 ${_pos} _target)
+    math (EXPR _pos "${_pos} + 1")
+    string (SUBSTRING "${_app}" ${_pos} -1 _source)
+    get_target_property (_output_name ${_target} OUTPUT_NAME)
+    if (NOT _output_name)
+        set (_output_name ${_target})
+    endif ()
+    if (MANIFEST_APPS)
+        string (APPEND MANIFEST_APPS ",")
+    endif ()
+    string (APPEND MANIFEST_APPS "\n    {\"name\": \"${_target}\", \"exe\": \"${_output_name}${CMAKE_EXECUTABLE_SUFFIX}\", \"source\": \"${_source}\"}")
+endforeach ()
+
+file (WRITE ${CMAKE_BINARY_DIR}/apps.json.tmp "{
+  \"version\": 1,
+  \"arch\": \"${TARGET_ARCH}\",
+  \"compiler_id\": \"${CMAKE_C_COMPILER_ID}\",
+  \"compiler_version\": \"${CMAKE_C_COMPILER_VERSION}\",
+  \"build_type\": \"${CMAKE_BUILD_TYPE}\",
+  \"apps\": [${MANIFEST_APPS}
+  ]
+}
+")
+# Only touch the manifest when it changes, as the main project reconfigures
+# whenever it does.
+configure_file (${CMAKE_BINARY_DIR}/apps.json.tmp ${CMAKE_BINARY_DIR}/apps.json COPYONLY)

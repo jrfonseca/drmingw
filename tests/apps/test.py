@@ -27,21 +27,26 @@
 ###########################################################################
 
 
-import glob
+"""Run a test app through catchsegv, and check the result against the
+`// CHECK_...` annotations in the app's source.
+
+Exits with 0 on success, 1 on failure, and 125 if the app skipped itself.
+"""
+
+
+import argparse
 import sys
 import subprocess
 import os.path
 import re
-import optparse
-import random
 import tempfile
 import threading
-import multiprocessing.dummy as multiprocessing
-
-from multiprocessing import cpu_count
 
 
 assert sys.version_info.major >= 3
+
+
+EXIT_SKIP = 125
 
 
 stdoutLock = threading.Lock()
@@ -96,14 +101,12 @@ else:
     GREEN = ''
 
 
-def test(args):
+def test(catchsegvExe, testExe, testSrc):
     if sys.platform == 'win32':
         if not sys.stdout.isatty():
             sys.stdout.reconfigure(encoding='utf-8')
         if not sys.stderr.isatty():
             sys.stderr.reconfigure(encoding='utf-8')
-
-    catchsegvExe, testExe, testSrc = args
 
     result = True
 
@@ -116,10 +119,11 @@ def test(args):
         testExe
     ]
 
-    if sys.platform != 'win32' and 'WSL_DISTRO_NAME' not in os.environ:
-        cmd = [options.wine] + cmd
-        if options.verbose:
-            os.environ.setdefault('WINEDEBUG', '-all,+debugstr')
+    emulator = [arg for arg in options.emulator.split(';') if arg]
+    cmd = emulator + cmd
+    # On WSL the emulator merely forwards to Windows.
+    if emulator and options.verbose and 'WSL_DISTRO_NAME' not in os.environ:
+        os.environ.setdefault('WINEDEBUG', '-all,+debugstr')
 
     writeStdout('# ' + ' '.join(cmd) + '\n')
 
@@ -166,9 +170,9 @@ def test(args):
     if exitCode < 0:
         exitCode += (1 << 32)
 
-    if exitCode == 125:
-        # skip
+    if exitCode == EXIT_SKIP:
         writeStdout('%sok - %s # skip%s\n' % (GREEN, testExe, NORMAL))
+        result = None
     else:
         # Search the source file for '// CHECK_...' annotations and process
         # them.
@@ -217,47 +221,25 @@ def test(args):
         sys.stdout.write(stdout)
         sys.stdout.flush()
 
-    return testExe, result
+    return result
 
 
 def main():
-    optparser = optparse.OptionParser( usage="%prog [options] [path/to/catchsegv.exe] [path/to/test/apps] ..")
-    optparser.add_option(
-        '-w', '--wine', metavar='WINE_PROGRAM',
-        type="string", dest="wine",
-        default = 'wine')
-    optparser.add_option(
-        '-R', '--regex', metavar='REGEX',
-        type="string", dest="regex",
-        default = '.*')
-    optparser.add_option(
-        '-i', '--iterations', metavar='NUMBER',
-        type="int", dest="iterations",
-        default = 1)
-    optparser.add_option(
-        '-v', '--verbose',
-        action="store_true",
-        dest="verbose", default=False)
-    
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--emulator', default='',
+        help='semicolon-separated command to run Windows executables with (e.g., wine)')
+    parser.add_argument('-v', '--verbose', action='store_true',
+        help='always show the output')
+    parser.add_argument('catchsegv', help='path to catchsegv.exe')
+    parser.add_argument('app', help='path to the test app executable')
+    parser.add_argument('source', help='path to the test app source')
+
     global options
-    (options, args) = optparser.parse_args(sys.argv[1:])
+    options = parser.parse_args()
 
-    if len(args) >= 1:
-        catchsegvExe = args[0]
-    else:
-        catchsegvExe = os.path.join('bin', 'catchsegv.exe')
-    if not os.path.isfile(catchsegvExe):
-        optparser.error('error: %s does not exist\n' % catchsegvExe)
-        sys.exit(1)
-
-    if len(args) >= 2:
-        testsExeDirs = args[1:]
-    else:
-        testsExeDirs = [os.path.normpath(os.path.join(os.path.dirname(catchsegvExe), '..', 'tests', 'apps'))]
-
-    testsSrcDir = os.path.dirname(__file__)
-
-    testNameRe = re.compile(options.regex)
+    for path in (options.catchsegv, options.app, options.source):
+        if not os.path.isfile(path):
+            parser.error('%s does not exist' % path)
 
     if sys.platform == 'win32':
         import ctypes
@@ -272,57 +254,10 @@ def main():
               |  SEM_NOOPENFILEERRORBOX
         ctypes.windll.kernel32.SetErrorMode(uMode)
 
-    failedTests = []
-
-    numJobs = cpu_count()
-    pool = multiprocessing.Pool(numJobs)
-
-    testSrcFiles = os.listdir(testsSrcDir)
-    testSrcFiles.sort()
-
-    testArgs = []
-    for testSrcFile in testSrcFiles:
-        testName, ext = os.path.splitext(testSrcFile)
-
-        if ext not in ('.c', '.cpp'):
-            continue
-
-        if not testNameRe.search(testName):
-            continue
-
-        if sys.platform != 'win32' and testName in ('ctrl_break', 'ctrl_c', 'unicØde'):
-            continue
-
-        testSrc = os.path.join(testsSrcDir, testSrcFile)
-
-        for testsExeDir in testsExeDirs:
-            testExe = os.path.join(testsExeDir, testName + '.exe')
-            if not os.path.isfile(testExe):
-                sys.stderr.write('fatal: %s does not exist\n' % testExe)
-                sys.exit(1)
-
-            testArgs.append((catchsegvExe, testExe, testSrc))
-
-    if options.iterations > 1:
-        testArgs *= options.iterations
-        random.shuffle(testArgs)
-
-    if numJobs <= 1 or len(testArgs) <= 1:
-        imap = map
-    else:
-        imap = pool.imap_unordered
-
-    for testName, testResult in imap(test, testArgs):
-        if not testResult:
-            failedTests.append(testName)
-
-    if failedTests:
-        sys.stdout.write('# %u tests failed\n' % len(failedTests))
-        for failedTest in failedTests:
-            sys.stdout.write('# - %s\n' % failedTest)
-        sys.exit(1)
-
-    sys.exit(0)
+    result = test(options.catchsegv, options.app, options.source)
+    if result is None:
+        sys.exit(EXIT_SKIP)
+    sys.exit(0 if result else 1)
 
 
 if __name__ == '__main__':
