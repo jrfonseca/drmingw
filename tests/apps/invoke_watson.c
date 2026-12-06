@@ -41,5 +41,7 @@ int main()
     return 125;
 }
 
-// CHECK_STDERR: /!_invoke_watson\+0x[0-9a-f]+  /
+// The CRT may be a DLL without symbols, whose functions are then named from
+// its exports, e.g. `ucrtbased.dll!0xc2f68 (_invoke_watson+0x118)`
+// CHECK_STDERR: /(!|\()_invoke_watson\+0x[0-9a-f]+(  |\))/
 // CHECK_EXIT_CODE: !0
