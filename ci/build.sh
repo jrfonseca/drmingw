@@ -29,8 +29,8 @@ python3 --version
 if [ "$CI_STAGE" != main ]
 then
 	gcc_version=$(compiler_major x86_64-w64-mingw32-gcc-win32)
-	apps64=$BUILD_DIR/apps/gcc-$gcc_version-x86_64
-	apps32=$BUILD_DIR/apps/gcc-$gcc_version-i686
+	apps64=$BUILD_DIR/apps/gcc-$gcc_version-x86_64-linux
+	apps32=$BUILD_DIR/apps/gcc-$gcc_version-i686-linux
 	cmake_mingw64 -B $apps64 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug
 	cmake --build $apps64 --target all
 	cmake_mingw32 -B $apps32 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug

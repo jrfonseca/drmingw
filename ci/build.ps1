@@ -144,9 +144,9 @@ if ($stage -ne 'main') {
     # MinGW GCC
     $gccVersion = (gcc -dumpversion) -replace '[^0-9].*$', ''
     if ($target -eq "mingw64") {
-        $gccApps = "$buildRoot\apps\gcc-$gccVersion-x86_64"
+        $gccApps = "$buildRoot\apps\gcc-$gccVersion-x86_64-windows"
     } else {
-        $gccApps = "$buildRoot\apps\gcc-$gccVersion-i686"
+        $gccApps = "$buildRoot\apps\gcc-$gccVersion-i686-windows"
     }
     Exec { cmake "-S" tests\apps "-B" $gccApps -G "Ninja" "-DCMAKE_BUILD_TYPE=Debug" }
     Exec { cmake --build $gccApps }
@@ -160,12 +160,12 @@ if ($stage -ne 'main') {
     $msvcYear = $Matches.year
     $generator = "Visual Studio $($productVersion.Major) $msvcYear"
     Write-Host "Using $generator"
-    $msvc32Apps = "$buildRoot\apps\msvc-$msvcYear-x86"
+    $msvc32Apps = "$buildRoot\apps\msvc-$msvcYear-x86-windows"
     Exec { cmake "-S" tests\apps "-B" $msvc32Apps -G "$generator" -A Win32 }
     Exec { cmake --build $msvc32Apps --config Debug "--" /verbosity:minimal /maxcpucount }
     if ($target -eq "mingw64") {
         # MSVC 64-bits
-        $msvc64Apps = "$buildRoot\apps\msvc-$msvcYear-x86_64"
+        $msvc64Apps = "$buildRoot\apps\msvc-$msvcYear-x86_64-windows"
         Exec { cmake "-S" tests\apps "-B" $msvc64Apps -G "$generator" -A x64 }
         Exec { cmake --build $msvc64Apps --config Debug "--" /verbosity:minimal /maxcpucount }
     }

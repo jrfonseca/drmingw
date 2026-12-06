@@ -45,7 +45,7 @@ if [ "$CI_STAGE" != main ]
 then
 	for target in $targets
 	do
-		apps=$BUILD_DIR/apps/clang-$(compiler_major $target)-${target%%-*}
+		apps=$BUILD_DIR/apps/clang-$(compiler_major $target)-${target%%-*}-linux
 		cmake_ -B $apps -S tests/apps -G Ninja --toolchain $PWD/ci/toolchain/$target.cmake -DCMAKE_BUILD_TYPE=Debug
 		cmake --build $apps --target all
 	done

@@ -7,9 +7,9 @@ on:
   - cron: '0 0 1 * *' # monthly
 
 jobs:
-  # The test apps are built by separate jobs, whose artifacts the build jobs
-  # download, so that apps built on one OS or by one toolchain can be tested on
-  # another.
+  # The test apps are built by separate jobs, whose artifacts every build job
+  # downloads, so that apps built on one OS or by one toolchain are tested on
+  # the others too.
   apps-native:
     runs-on: windows-2025-vs2026
     strategy:
@@ -39,7 +39,7 @@ jobs:
         if-no-files-found: error
 
   build-native:
-    needs: apps-native
+    needs: [apps-native, apps-cross-gcc, apps-cross-clang]
     runs-on: windows-2025-vs2026
     strategy:
       matrix:
@@ -59,9 +59,13 @@ jobs:
         key: ${{ runner.os }}-${{ hashFiles('ci/dependencies.ps1') }}
     - run: Get-Host | Select-Object Version
     - run: python -m pip install gcovr
+    # Every app build, wherever it was built, to test across toolchains,
+    # architectures and OSes.  Builds the debugger can't handle (e.g., MSVC
+    # ones under Wine, which can't read PDBs) are skipped by CMake.
     - uses: actions/download-artifact@v8
       with:
-        name: apps-native-${{ matrix.target }}
+        pattern: apps-*
+        merge-multiple: true
         path: build/apps
     - name: Build
       run: .\ci\build.ps1 -target ${{ matrix.target }} -coverage -stage main
@@ -100,7 +104,7 @@ jobs:
         if-no-files-found: error
 
   build-cross-gcc:
-    needs: apps-cross-gcc
+    needs: [apps-native, apps-cross-gcc, apps-cross-clang]
     runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v6
@@ -110,9 +114,13 @@ jobs:
     - run: sudo dpkg --add-architecture i386
     - run: sudo apt-get update -qq
     - run: sudo apt-get install -yqq --install-recommends mingw-w64 ninja-build nsis cmake xinit xwayland-run wine wine64 wine32:i386
+    # Every app build, wherever it was built, to test across toolchains,
+    # architectures and OSes.  Builds the debugger can't handle (e.g., MSVC
+    # ones under Wine, which can't read PDBs) are skipped by CMake.
     - uses: actions/download-artifact@v8
       with:
-        name: apps-cross-gcc
+        pattern: apps-*
+        merge-multiple: true
         path: build/apps
     - run: CI_STAGE=main ci/build.sh
 
@@ -143,7 +151,7 @@ jobs:
         if-no-files-found: error
 
   build-cross-clang:
-    needs: apps-cross-clang
+    needs: [apps-native, apps-cross-gcc, apps-cross-clang]
     runs-on: ubuntu-24.04
     permissions:
       actions: write
@@ -160,9 +168,13 @@ jobs:
         key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
     - uses: docker/setup-buildx-action@v4
     - uses: crazy-max/ghaction-github-runtime@v4
+    # Every app build, wherever it was built, to test across toolchains,
+    # architectures and OSes.  Builds the debugger can't handle (e.g., MSVC
+    # ones under Wine, which can't read PDBs) are skipped by CMake.
     - uses: actions/download-artifact@v8
       with:
-        name: apps-cross-clang
+        pattern: apps-*
+        merge-multiple: true
         path: build/docker-winehq/apps
     - run: CI_STAGE=main build_script=ci/build-clang.sh ci/build-docker.sh
     - name: Upload artifact
