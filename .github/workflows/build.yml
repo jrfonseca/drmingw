@@ -36,6 +36,7 @@ jobs:
           build/apps/*/apps.json
           build/apps/*/*.exe
           build/apps/*/*.pdb
+          build/apps/*/*.dll
         if-no-files-found: error
 
   build-native:
@@ -101,6 +102,7 @@ jobs:
           build/apps/*/apps.json
           build/apps/*/*.exe
           build/apps/*/*.pdb
+          build/apps/*/*.dll
         if-no-files-found: error
 
   build-cross-gcc:
@@ -148,6 +150,7 @@ jobs:
           build/docker-winehq/apps/*/apps.json
           build/docker-winehq/apps/*/*.exe
           build/docker-winehq/apps/*/*.pdb
+          build/docker-winehq/apps/*/*.dll
         if-no-files-found: error
 
   build-cross-clang:

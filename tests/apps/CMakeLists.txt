@@ -20,6 +20,26 @@ set (CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/../../cmake)
 include (StaticCRT)
 include (TargetArch)
 
+if (MSVC)
+    # Unlike the shipping binaries, the test apps don't need the static CRT,
+    # which makes each app's PDB several MB larger.  So use the CRT DLLs,
+    # copied next to the apps, so that they run on machines without Visual
+    # Studio, e.g., when downloaded from another CI job.
+    set (CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    if (NOT CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+        # The test apps are only ever built for Debug
+        set (CMAKE_INSTALL_DEBUG_LIBRARIES TRUE)
+        set (CMAKE_INSTALL_DEBUG_LIBRARIES_ONLY TRUE)
+    endif ()
+    set (CMAKE_INSTALL_UCRT_LIBRARIES TRUE)
+    set (CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+    include (InstallRequiredSystemLibraries)
+    if (NOT CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+        message (SEND_ERROR "CRT DLLs not found")
+    endif ()
+    file (COPY ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION ${CMAKE_BINARY_DIR})
+endif ()
+
 if (MINGW)
     check_c_source_compiles ("#include <windows.h>\nstruct _EXCEPTION_REGISTRATION_RECORD r; int main() { return 0; }" HAVE_EXCEPTION_REGISTRATION_RECORD)
     if (HAVE_EXCEPTION_REGISTRATION_RECORD)
