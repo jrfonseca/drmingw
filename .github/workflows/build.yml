@@ -100,7 +100,7 @@ jobs:
       with:
         fetch-depth: 1
     - run: sudo apt-get update -qq
-    - run: sudo apt-get install -yqq --install-recommends mingw-w64 ninja-build cmake
+    - run: sudo apt-get install -yqq --no-install-recommends mingw-w64 ninja-build cmake
     - run: CI_STAGE=apps ci/build.sh
     - uses: actions/upload-artifact@v7
       with:
@@ -121,7 +121,7 @@ jobs:
         fetch-depth: 1
         submodules: recursive
     - run: sudo apt-get update -qq
-    - run: sudo apt-get install -yqq --install-recommends mingw-w64 ninja-build nsis cmake xinit xwayland-run wine wine64
+    - run: sudo apt-get install -yqq --no-install-recommends mingw-w64 ninja-build nsis cmake xinit xwayland-run wine wine64
     # Every app build, wherever it was built, to test across toolchains,
     # architectures and OSes.  Builds the debugger can't handle (e.g., MSVC
     # ones under Wine, which can't read PDBs) are skipped by CMake.
@@ -145,7 +145,7 @@ jobs:
         path: downloads/*.xz
         key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
     - run: sudo apt-get update -qq
-    - run: sudo apt-get install -yqq ninja-build cmake
+    - run: sudo apt-get install -yqq --no-install-recommends ninja-build cmake
     - run: CI_STAGE=apps ci/build-clang.sh
     - uses: actions/upload-artifact@v7
       with:
@@ -172,7 +172,7 @@ jobs:
         path: downloads/*.xz
         key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
     - run: sudo apt-get update -qq
-    - run: sudo apt-get install -yqq --install-recommends ninja-build nsis cmake xwayland-run wine wine64
+    - run: sudo apt-get install -yqq --no-install-recommends ninja-build nsis cmake xwayland-run wine wine64
     # Every app build, wherever it was built, to test across toolchains,
     # architectures and OSes.  Builds the debugger can't handle (e.g., MSVC
     # ones under Wine, which can't read PDBs) are skipped by CMake.
