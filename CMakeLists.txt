@@ -139,6 +139,10 @@ endmacro ()
 # Targets
 
 enable_testing ()
+
+# Many tests, and the test apps, are driven by Python scripts.
+find_package (Python3 COMPONENTS Interpreter REQUIRED)
+
 if (CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
     add_custom_target (check)
 elseif (DEFINED CMAKE_BUILD_TYPE)

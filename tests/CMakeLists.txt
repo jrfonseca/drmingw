@@ -355,8 +355,6 @@ add_test (
 # Windows executables through CMAKE_CROSSCOMPILING_EMULATOR itself.
 #
 
-find_package (Python3 COMPONENTS Interpreter)
-
 # The debuggee, which is also built as a test app helper (see apps.cmake)
 add_executable (test_catchsegv_app
     apps/test_catchsegv_app.cpp
@@ -391,86 +389,82 @@ set (CATCHSEGV_TESTS
     process_tree_time_out
 )
 
-if (Python3_Interpreter_FOUND)
-    add_dependencies (check catchsegv test_catchsegv_app test_catchsegv_dmp)
-    foreach (CATCHSEGV_TEST IN LISTS CATCHSEGV_TESTS)
-        add_test (
-            NAME test_catchsegv_${CATCHSEGV_TEST}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_catchsegv.py
-                "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
-                $<TARGET_FILE:catchsegv>
-                $<TARGET_FILE:test_catchsegv_app>
-                $<TARGET_FILE:test_catchsegv_dmp>
-                ${CATCHSEGV_TEST}
-        )
-        set_tests_properties (test_catchsegv_${CATCHSEGV_TEST} PROPERTIES SKIP_RETURN_CODE 77)
-    endforeach ()
-
-    #
-    # test_drmingw_install
-    #
-    # Changes the machine-wide JIT debugger, so it only runs under Wine or in
-    # CI, and serially, lest a crash in another test lands on it.
-    #
-
-    math (EXPR DRMINGW_BITS "${CMAKE_SIZEOF_VOID_P} * 8")
-    add_dependencies (check drmingw)
+add_dependencies (check catchsegv test_catchsegv_app test_catchsegv_dmp)
+foreach (CATCHSEGV_TEST IN LISTS CATCHSEGV_TESTS)
     add_test (
-        NAME test_drmingw_install
+        NAME test_catchsegv_${CATCHSEGV_TEST}
         COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/test_drmingw_install.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_catchsegv.py
             "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
-            --bits=${DRMINGW_BITS}
-            $<TARGET_FILE:drmingw>
+            $<TARGET_FILE:catchsegv>
+            $<TARGET_FILE:test_catchsegv_app>
+            $<TARGET_FILE:test_catchsegv_dmp>
+            ${CATCHSEGV_TEST}
     )
-    set_tests_properties (test_drmingw_install PROPERTIES
-        SKIP_RETURN_CODE 77
-        RUN_SERIAL TRUE
+    set_tests_properties (test_catchsegv_${CATCHSEGV_TEST} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach ()
+
+#
+# test_drmingw_install
+#
+# Changes the machine-wide JIT debugger, so it only runs under Wine or in
+# CI, and serially, lest a crash in another test lands on it.
+#
+
+math (EXPR DRMINGW_BITS "${CMAKE_SIZEOF_VOID_P} * 8")
+add_dependencies (check drmingw)
+add_test (
+    NAME test_drmingw_install
+    COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_drmingw_install.py
+        "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
+        --bits=${DRMINGW_BITS}
+        $<TARGET_FILE:drmingw>
+)
+set_tests_properties (test_drmingw_install PROPERTIES
+    SKIP_RETURN_CODE 77
+    RUN_SERIAL TRUE
+)
+
+#
+# test_dynamic_linkage
+#
+# Checks the imports and exports of the shipped binaries, and of the test
+# executables linked against their import libraries, which, for 32-bit
+# mgwhelp, are generated separately.
+#
+
+if (CMAKE_OBJDUMP)
+    set (DYNAMIC_LINKAGE_TARGETS
+        mgwhelp
+        exchndl
+        drmingw
+        catchsegv
+        addr2line
+        sample
+        test_mgwhelp
+        test_exchndl_static_unicode
+        test_exchndl_static_ansi
+        test_catchsegv_dmp
     )
-
-    #
-    # test_dynamic_linkage
-    #
-    # Checks the imports and exports of the shipped binaries, and of the test
-    # executables linked against their import libraries, which, for 32-bit
-    # mgwhelp, are generated separately.
-    #
-
-    if (CMAKE_OBJDUMP)
-        set (DYNAMIC_LINKAGE_TARGETS
-            mgwhelp
-            exchndl
-            drmingw
-            catchsegv
-            addr2line
-            sample
-            test_mgwhelp
-            test_exchndl_static_unicode
-            test_exchndl_static_ansi
-            test_catchsegv_dmp
-        )
-        set (DYNAMIC_LINKAGE_FILES)
-        foreach (DYNAMIC_LINKAGE_TARGET IN LISTS DYNAMIC_LINKAGE_TARGETS)
-            list (APPEND DYNAMIC_LINKAGE_FILES $<TARGET_FILE:${DYNAMIC_LINKAGE_TARGET}>)
-        endforeach ()
-        add_dependencies (check ${DYNAMIC_LINKAGE_TARGETS})
-        add_test (
-            NAME test_dynamic_linkage
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/check_dynamic_linkage.py
-                --objdump=${CMAKE_OBJDUMP}
-                --validate
-                ${DYNAMIC_LINKAGE_FILES}
-        )
-    else ()
-        message (WARNING "objdump not found: test_dynamic_linkage disabled")
-    endif ()
-
-    include (apps.cmake)
+    set (DYNAMIC_LINKAGE_FILES)
+    foreach (DYNAMIC_LINKAGE_TARGET IN LISTS DYNAMIC_LINKAGE_TARGETS)
+        list (APPEND DYNAMIC_LINKAGE_FILES $<TARGET_FILE:${DYNAMIC_LINKAGE_TARGET}>)
+    endforeach ()
+    add_dependencies (check ${DYNAMIC_LINKAGE_TARGETS})
+    add_test (
+        NAME test_dynamic_linkage
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/check_dynamic_linkage.py
+            --objdump=${CMAKE_OBJDUMP}
+            --validate
+            ${DYNAMIC_LINKAGE_FILES}
+    )
 else ()
-    message (WARNING "Python 3 not found: test_catchsegv, test_drmingw_install, test_dynamic_linkage and test apps disabled")
+    message (WARNING "objdump not found: test_dynamic_linkage disabled")
 endif ()
+
+include (apps.cmake)
 
 
 #
