@@ -199,8 +199,6 @@ Exec { cmake "-S." "-B$buildDir" -G "Ninja" "-DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYP
 #
 Exec { cmake --build $buildDir --use-stderr --target all }
 
-Exec { python tests\check_dynamic_linkage.py --objdump=objdump --validate $buildDir\bin\*.dll $buildDir\bin\*.exe }
-
 #
 # Test
 #

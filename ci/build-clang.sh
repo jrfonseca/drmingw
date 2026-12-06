@@ -81,8 +81,6 @@ do
 	coverage_reset $BUILD_DIR/$target
 	# Tests that create windows need a display
 	xwfb_run cmake --build $BUILD_DIR/$target --target all --target check --target package || status=1
-
-	python3 tests/check_dynamic_linkage.py --objdump="${target%%clang}objdump" --validate $BUILD_DIR/$target/bin/*.dll $BUILD_DIR/$target/bin/*.exe
 done
 
 coverage_report $BUILD_DIR/x86_64-w64-mingw32-clang "llvm-cov gcov"

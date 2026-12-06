@@ -429,9 +429,47 @@ if (Python3_Interpreter_FOUND)
         RUN_SERIAL TRUE
     )
 
+    #
+    # test_dynamic_linkage
+    #
+    # Checks the imports and exports of the shipped binaries, and of the test
+    # executables linked against their import libraries, which, for 32-bit
+    # mgwhelp, are generated separately.
+    #
+
+    if (CMAKE_OBJDUMP)
+        set (DYNAMIC_LINKAGE_TARGETS
+            mgwhelp
+            exchndl
+            drmingw
+            catchsegv
+            addr2line
+            sample
+            test_mgwhelp
+            test_exchndl_static_unicode
+            test_exchndl_static_ansi
+            test_catchsegv_dmp
+        )
+        set (DYNAMIC_LINKAGE_FILES)
+        foreach (DYNAMIC_LINKAGE_TARGET IN LISTS DYNAMIC_LINKAGE_TARGETS)
+            list (APPEND DYNAMIC_LINKAGE_FILES $<TARGET_FILE:${DYNAMIC_LINKAGE_TARGET}>)
+        endforeach ()
+        add_dependencies (check ${DYNAMIC_LINKAGE_TARGETS})
+        add_test (
+            NAME test_dynamic_linkage
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/check_dynamic_linkage.py
+                --objdump=${CMAKE_OBJDUMP}
+                --validate
+                ${DYNAMIC_LINKAGE_FILES}
+        )
+    else ()
+        message (WARNING "objdump not found: test_dynamic_linkage disabled")
+    endif ()
+
     include (apps.cmake)
 else ()
-    message (WARNING "Python 3 not found: test_catchsegv, test_drmingw_install and test apps disabled")
+    message (WARNING "Python 3 not found: test_catchsegv, test_drmingw_install, test_dynamic_linkage and test apps disabled")
 endif ()
 
 

@@ -7,7 +7,6 @@
 
 
 import argparse
-import glob
 import json
 import os
 import re
@@ -301,13 +300,6 @@ def main():
     args = argparser.parse_args()
 
     filenames = args.filename
-
-    if sys.platform == 'win32':
-        filenames = []
-        for pattern in args.filename:
-            filenames += glob.glob(pattern)
-    else:
-        filenames = args.filename
 
     status = 0
     for filename in filenames:
