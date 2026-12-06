@@ -450,7 +450,22 @@ if (CMAKE_CROSSCOMPILING_EMULATOR)
     if (WINE_NAME MATCHES "^wine(64)?$")
         get_filename_component (WINE_DIR "${WINE_PROGRAM}" REALPATH)
         get_filename_component (WINE_DIR "${WINE_DIR}" DIRECTORY)
-        find_program (WINESERVER_PROGRAM wineserver HINTS "${WINE_DIR}")
+        # Next to wine for WineHQ packages, in server/ for source build trees,
+        # but Debian and Ubuntu packages put it in a private multiarch
+        # directory, with the native one preferred.
+        find_program (WINESERVER_PROGRAM wineserver
+            HINTS "${WINE_DIR}" "${WINE_DIR}/server"
+            PATHS
+                /usr/lib/${CMAKE_HOST_SYSTEM_PROCESSOR}-linux-gnu/wine
+                /usr/lib/x86_64-linux-gnu/wine
+                /usr/lib/aarch64-linux-gnu/wine
+                /usr/lib/i386-linux-gnu/wine
+                /usr/lib/wine
+            NO_DEFAULT_PATH
+        )
+        if (NOT WINESERVER_PROGRAM)
+            find_program (WINESERVER_PROGRAM wineserver)
+        endif ()
     endif ()
 endif ()
 
