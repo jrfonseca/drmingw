@@ -39,7 +39,7 @@ set (CATCHSEGV_APPS_TESTS_CROSS_ARCH_XFAIL
     minidump
     minidump_dir
 )
-# - Under Wine 10 (but no longer 11.23), a 64-bit debugger attaching to a
+# - Under Wine 10 (but neither 9.0 nor 11.23), a 64-bit debugger attaching to a
 #   32-bit process makes the break-in thread start at a truncated address, so
 #   drmingw reports that thread's crash rather than the debuggee's.
 set (TEST_APPS_JIT_CROSS_ARCH_XFAIL FALSE)
@@ -55,7 +55,7 @@ if (CMAKE_CROSSCOMPILING_EMULATOR)
         )
         if (_wine_version MATCHES "^wine-([0-9]+(\\.[0-9]+)*)")
             set (_wine_version ${CMAKE_MATCH_1})
-            if (_wine_version VERSION_LESS 11)
+            if (_wine_version VERSION_GREATER_EQUAL 10 AND _wine_version VERSION_LESS 11)
                 set (TEST_APPS_JIT_CROSS_ARCH_XFAIL TRUE)
             endif ()
         endif ()
