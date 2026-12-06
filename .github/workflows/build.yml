@@ -120,9 +120,8 @@ jobs:
       with:
         fetch-depth: 1
         submodules: recursive
-    - run: sudo dpkg --add-architecture i386
     - run: sudo apt-get update -qq
-    - run: sudo apt-get install -yqq --install-recommends mingw-w64 ninja-build nsis cmake xinit xwayland-run wine wine64 wine32:i386
+    - run: sudo apt-get install -yqq --install-recommends mingw-w64 ninja-build nsis cmake xinit xwayland-run wine wine64
     # Every app build, wherever it was built, to test across toolchains,
     # architectures and OSes.  Builds the debugger can't handle (e.g., MSVC
     # ones under Wine, which can't read PDBs) are skipped by CMake.
@@ -172,9 +171,8 @@ jobs:
       with:
         path: downloads/*.xz
         key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
-    - run: sudo dpkg --add-architecture i386
     - run: sudo apt-get update -qq
-    - run: sudo apt-get install -yqq --install-recommends ninja-build nsis cmake xwayland-run wine wine64 wine32:i386
+    - run: sudo apt-get install -yqq --install-recommends ninja-build nsis cmake xwayland-run wine wine64
     # Every app build, wherever it was built, to test across toolchains,
     # architectures and OSes.  Builds the debugger can't handle (e.g., MSVC
     # ones under Wine, which can't read PDBs) are skipped by CMake.
