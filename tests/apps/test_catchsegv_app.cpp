@@ -127,9 +127,20 @@ env(void)
 }
 
 
+// Called from the message box's modal loop, so once the message box is up.
+static VOID CALLBACK
+messageBoxShown(HWND hWnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
+{
+    KillTimer(NULL, idEvent);
+    printf("message_box_shown\n");
+    fflush(stdout);
+}
+
+
 static int
 messageBox(void)
 {
+    SetTimer(NULL, 0, 0, messageBoxShown);
     MessageBoxA(NULL, "test_catchsegv_app", "test_catchsegv_app", MB_OK);
     return EXIT_SUCCESS;
 }

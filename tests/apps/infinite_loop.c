@@ -37,3 +37,5 @@ int main()
 }
 
 // CHECK_EXIT_CODE: 3
+// CHECK_STDERR: /^catchsegv: time out \(5 sec\) exceeded$/
+// CATCHSEGV_OPTIONS: -t 5

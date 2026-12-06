@@ -49,10 +49,12 @@ PROCESSOR_ARCHITECTURE_INTEL = 0
 # How long to wait for any command to finish.
 TIMEOUT = 300
 
-# Time out for tests which rely on catchsegv timing out.  Generous, as Wine,
-# coverage builds, and loaded machines can be very slow to even start
-# processes, and CTest runs these tests in parallel, so it costs little.
-CATCHSEGV_TIME_OUT = 30
+# Time out for tests which rely on catchsegv timing out.  Short, as these
+# tests wait for it in full, and hold a CTest slot meanwhile.  Slow machines
+# (Wine, coverage builds, loaded machines) can't make them pass vacuously, as
+# they check that the debuggee got far enough before timing out (e.g., spawned
+# its child, or showed its message box.)
+CATCHSEGV_TIME_OUT = 5
 
 # Time out for tests which rely on catchsegv not timing out.
 CATCHSEGV_NO_TIME_OUT = 120
@@ -418,6 +420,7 @@ class Tester:
             result = self.catchsegv(['-m', '-t', str(CATCHSEGV_TIME_OUT)], ['message_box'], cwd)
             self.checkExitCode(result, 3, description)
             self.checkLine(result, TIME_OUT_LINE, description)
+            self.checkLine(result, r'^message_box_shown$', description, stream='stdout')
             self.checkLine(result, r'message dialog detected', description, present=False)
         finally:
             if desktop is not None:
