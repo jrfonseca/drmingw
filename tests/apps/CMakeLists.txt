@@ -140,7 +140,15 @@ set_target_properties (unicode PROPERTIES OUTPUT_NAME "unicØde")
 if (MINGW)
     target_compile_options (stack_buffer_overflow PRIVATE -fstack-protector-all)
     target_link_options (stack_buffer_overflow PRIVATE -fstack-protector-all)
-    target_link_libraries (stack_buffer_overflow PRIVATE ssp)
+    # mingw-w64 v11 and newer provide the stack protector runtime in
+    # libmingwex.  Older versions need GCC's libssp, which isn't linked
+    # automatically.
+    set (CMAKE_REQUIRED_FLAGS -fstack-protector-all)
+    check_c_source_compiles ("int main(void) { return 0; }" HAVE_BUILTIN_SSP)
+    unset (CMAKE_REQUIRED_FLAGS)
+    if (NOT HAVE_BUILTIN_SSP)
+        target_link_libraries (stack_buffer_overflow PRIVATE ssp)
+    endif ()
 endif ()
 if (MSVC)
     target_compile_options (stack_buffer_overflow PRIVATE /GS)

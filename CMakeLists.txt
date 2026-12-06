@@ -41,6 +41,7 @@ set (CXX_STANDARD_REQUIRED ON)
 set (CMAKE_CXX_STANDARD 17)
 set (CXX_STANDARD_REQUIRED ON)
 
+include (CheckCSourceCompiles)
 include (CheckCXXCompilerFlag)
 
 # Adjust warnings
@@ -71,8 +72,15 @@ endif ()
 if (CMAKE_CXX_COMPILER_VERSION VERSION_LESS "8.0" OR
     CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "8.3")
     add_compile_options (-fstack-protector-all)
-    # MinGW doesn't link against libssp automatically.
-    link_libraries (ssp)
+    # mingw-w64 v11 and newer provide the stack protector runtime in
+    # libmingwex.  Older versions need GCC's libssp, which isn't linked
+    # automatically.
+    set (CMAKE_REQUIRED_FLAGS -fstack-protector-all)
+    check_c_source_compiles ("int main(void) { return 0; }" HAVE_BUILTIN_SSP)
+    unset (CMAKE_REQUIRED_FLAGS)
+    if (NOT HAVE_BUILTIN_SSP)
+        link_libraries (ssp)
+    endif ()
 endif ()
 
 if (CMAKE_SIZEOF_VOID_P EQUAL 8)
