@@ -588,7 +588,7 @@ MgwSymLoadModuleEx(HANDLE hProcess,
                    PMODLOAD_DATA Data,
                    DWORD Flags)
 {
-    DWORD dwRet;
+    DWORD64 dwRet;
 
     dwRet =
         SymLoadModuleEx(hProcess, hFile, ImageName, ModuleName, BaseOfDll, DllSize, Data, Flags);
@@ -617,7 +617,7 @@ MgwSymLoadModuleExW(HANDLE hProcess,
                     PMODLOAD_DATA Data,
                     DWORD Flags)
 {
-    DWORD dwRet;
+    DWORD64 dwRet;
 
     dwRet =
         SymLoadModuleExW(hProcess, hFile, ImageName, ModuleName, BaseOfDll, DllSize, Data, Flags);
