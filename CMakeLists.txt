@@ -22,6 +22,12 @@ if (NOT MINGW OR CYGWIN)
     message (FATAL_ERROR "MinGW toolchain required")
 endif ()
 
+# objdump checks the binaries' dependencies.  CMake usually finds it along
+# with the compiler, but otherwise it must be set explicitly.
+if (NOT CMAKE_OBJDUMP)
+    message (FATAL_ERROR "objdump not found: set CMAKE_OBJDUMP to its path")
+endif ()
+
 set (CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 
 find_package (WinDbg)

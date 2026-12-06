@@ -434,35 +434,31 @@ set_tests_properties (test_drmingw_install PROPERTIES
 # mgwhelp, are generated separately.
 #
 
-if (CMAKE_OBJDUMP)
-    set (DYNAMIC_LINKAGE_TARGETS
-        mgwhelp
-        exchndl
-        drmingw
-        catchsegv
-        addr2line
-        sample
-        test_mgwhelp
-        test_exchndl_static_unicode
-        test_exchndl_static_ansi
-        test_catchsegv_dmp
-    )
-    set (DYNAMIC_LINKAGE_FILES)
-    foreach (DYNAMIC_LINKAGE_TARGET IN LISTS DYNAMIC_LINKAGE_TARGETS)
-        list (APPEND DYNAMIC_LINKAGE_FILES $<TARGET_FILE:${DYNAMIC_LINKAGE_TARGET}>)
-    endforeach ()
-    add_dependencies (check ${DYNAMIC_LINKAGE_TARGETS})
-    add_test (
-        NAME test_dynamic_linkage
-        COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/check_dynamic_linkage.py
-            --objdump=${CMAKE_OBJDUMP}
-            --validate
-            ${DYNAMIC_LINKAGE_FILES}
-    )
-else ()
-    message (WARNING "objdump not found: test_dynamic_linkage disabled")
-endif ()
+set (DYNAMIC_LINKAGE_TARGETS
+    mgwhelp
+    exchndl
+    drmingw
+    catchsegv
+    addr2line
+    sample
+    test_mgwhelp
+    test_exchndl_static_unicode
+    test_exchndl_static_ansi
+    test_catchsegv_dmp
+)
+set (DYNAMIC_LINKAGE_FILES)
+foreach (DYNAMIC_LINKAGE_TARGET IN LISTS DYNAMIC_LINKAGE_TARGETS)
+    list (APPEND DYNAMIC_LINKAGE_FILES $<TARGET_FILE:${DYNAMIC_LINKAGE_TARGET}>)
+endforeach ()
+add_dependencies (check ${DYNAMIC_LINKAGE_TARGETS})
+add_test (
+    NAME test_dynamic_linkage
+    COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/check_dynamic_linkage.py
+        --objdump=${CMAKE_OBJDUMP}
+        --validate
+        ${DYNAMIC_LINKAGE_FILES}
+)
 
 include (apps.cmake)
 
