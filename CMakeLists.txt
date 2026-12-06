@@ -51,7 +51,11 @@ include (CheckCSourceCompiles)
 include (CheckCXXCompilerFlag)
 
 # Adjust warnings
-add_compile_options (-Wall "$<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration -Werror=missing-prototypes>")
+add_compile_options (
+    -Wall
+    $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration>
+    $<$<COMPILE_LANGUAGE:C>:-Werror=missing-prototypes>
+)
 
 # Disable strict aliasing rules
 add_compile_options (-fno-strict-aliasing)
