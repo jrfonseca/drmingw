@@ -44,6 +44,8 @@ import traceback
 
 EXCEPTION_ACCESS_VIOLATION = 0xC0000005
 
+PROCESSOR_ARCHITECTURE_INTEL = 0
+
 # How long to wait for any command to finish.
 TIMEOUT = 300
 
@@ -266,8 +268,19 @@ class Tester:
                 '%s: minidump exception address inside FaultingFunction' % description)
 
         pc = int(dmp.get('ContextPC', '0'), 16)
-        self.ok(pc == address,
-                '%s: minidump faulting thread context matches exception address' % description)
+        threadListPc = int(dmp.get('ThreadListPC', '0'), 16)
+        self.ok(pc != 0 and pc == threadListPc,
+                '%s: minidump exception context matches the thread list' % description)
+
+        # A 64-bit debugger writes 64-bit minidumps even of 32-bit processes,
+        # with their threads' native contexts, inside the WOW64 layer.
+        dumpPtrSize = 4 if dmp.get('ProcessorArchitecture') == str(PROCESSOR_ARCHITECTURE_INTEL) else 8
+        if dumpPtrSize == int(app.get('ptr_size', '0')):
+            self.ok(pc == address,
+                    '%s: minidump exception context matches exception address' % description)
+        else:
+            self.ok('.effmach x86' in dmp.get('Comment2', ''),
+                    '%s: minidump comment explains how to debug WOW64' % description)
 
         self.ok(dmp.get('Comment') == 'Dump generated with DrMingw',
                 '%s: minidump comment' % description)

@@ -29,19 +29,10 @@ set (CATCHSEGV_APPS_TESTS
     time_out_orphan
 )
 
-# Known issues when the debuggee's architecture differs from the debugger's,
-# marked as expected failures, so that they're noticed once fixed:
-#
-# - catchsegv passes the WOW64_CONTEXT of a 32-bit debuggee as the exception
-#   context of its minidump, which is a 64-bit one, so the dump's faulting
-#   thread context is garbage.
-set (CATCHSEGV_APPS_TESTS_CROSS_ARCH_XFAIL
-    minidump
-    minidump_dir
-)
-# - Under Wine 10 (but neither 9.0 nor 11.23), a 64-bit debugger attaching to a
-#   32-bit process makes the break-in thread start at a truncated address, so
-#   drmingw reports that thread's crash rather than the debuggee's.
+# Under Wine 10 (but neither 9.0 nor 11.23), a 64-bit debugger attaching to a
+# 32-bit process makes the break-in thread start at a truncated address, so
+# drmingw reports that thread's crash rather than the debuggee's.  This is
+# marked as an expected failure, so that it's noticed once fixed.
 set (TEST_APPS_JIT_CROSS_ARCH_XFAIL FALSE)
 if (CMAKE_CROSSCOMPILING_EMULATOR)
     list (GET CMAKE_CROSSCOMPILING_EMULATOR 0 _emulator)
@@ -150,9 +141,6 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
                 SKIP_RETURN_CODE 77
                 LABELS apps
             )
-            if (TEST_APPS_CROSS_ARCH AND CATCHSEGV_TEST IN_LIST CATCHSEGV_APPS_TESTS_CROSS_ARCH_XFAIL)
-                set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
-            endif ()
         endforeach ()
     endif ()
 

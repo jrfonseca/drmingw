@@ -54,6 +54,7 @@ crash(void)
     printf("pid=%lu\n", GetCurrentProcessId());
     printf("tid=%lu\n", GetCurrentThreadId());
     printf("func=0x%llx\n", (unsigned long long)(UINT_PTR)&FaultingFunction);
+    printf("ptr_size=%u\n", (unsigned)sizeof(void *));
     fflush(stdout);
 
     FaultingFunction();

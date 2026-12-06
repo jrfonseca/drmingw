@@ -786,6 +786,21 @@ DebugMainLoop(void)
                 if (dwThreadId == DebugEvent.dwThreadId) {
                     ExceptionContext = Context;
                     bExceptionContext = TRUE;
+#ifdef _WIN64
+                    // A 64-bit debugger always writes 64-bit minidumps, even
+                    // of WOW64 processes, so the minidump's exception context
+                    // must be the thread's native 64-bit context, rather than
+                    // the WOW64 one used for the stack trace.  The 32-bit
+                    // state can still be inspected with WinDbg's `.effmach
+                    // x86` command, as the minidump's comment says.
+                    BOOL bWow64 = FALSE;
+                    IsWow64Process(pProcessInfo->hProcess, &bWow64);
+                    if (bWow64) {
+                        ZeroMemory(&ExceptionContext, sizeof ExceptionContext);
+                        ExceptionContext.ContextFlags = CONTEXT_ALL;
+                        bExceptionContext = GetThreadContext(hThread, &ExceptionContext);
+                    }
+#endif
                 }
             }
 

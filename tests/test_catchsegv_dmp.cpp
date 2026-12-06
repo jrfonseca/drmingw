@@ -31,6 +31,33 @@
 #include <dbghelp.h>
 
 
+// Read the program counter from a thread context at the given location,
+// where cbPcOffset is its offset for the dump's processor architecture.
+static bool
+readPc(const BYTE *pBase,
+       DWORD dwFileSize,
+       ULONG cbPcOffset,
+       const MINIDUMP_LOCATION_DESCRIPTOR &loc,
+       unsigned long long *pPc)
+{
+    if (!cbPcOffset || !loc.Rva || loc.DataSize < cbPcOffset + sizeof(ULONG64) ||
+        (ULONG64)loc.Rva + loc.DataSize > dwFileSize) {
+        return false;
+    }
+    const BYTE *pContextPc = pBase + loc.Rva + cbPcOffset;
+    if (cbPcOffset == 0xb8) {
+        DWORD dwPc;
+        memcpy(&dwPc, pContextPc, sizeof dwPc);
+        *pPc = dwPc;
+    } else {
+        ULONG64 ullPc;
+        memcpy(&ullPc, pContextPc, sizeof ullPc);
+        *pPc = ullPc;
+    }
+    return true;
+}
+
+
 int
 main(int argc, char **argv)
 {
@@ -107,24 +134,30 @@ main(int argc, char **argv)
             ret = EXIT_FAILURE;
         }
 
-        const MINIDUMP_LOCATION_DESCRIPTOR &loc = pException->ThreadContext;
-        if (cbPcOffset && loc.Rva && loc.DataSize >= cbPcOffset + sizeof(ULONG64) &&
-            (ULONG64)loc.Rva + loc.DataSize <= dwFileSize) {
-            unsigned long long pc = 0;
-            const BYTE *pPc = pBase + loc.Rva + cbPcOffset;
-            if (cbPcOffset == 0xb8) {
-                DWORD dwPc;
-                memcpy(&dwPc, pPc, sizeof dwPc);
-                pc = dwPc;
-            } else {
-                ULONG64 ullPc;
-                memcpy(&ullPc, pPc, sizeof ullPc);
-                pc = ullPc;
-            }
+        unsigned long long pc;
+        if (readPc(pBase, dwFileSize, cbPcOffset, pException->ThreadContext, &pc)) {
             printf("ContextPC=0x%llx\n", pc);
         } else if (cbPcOffset) {
             fprintf(stderr, "error: no thread context in exception stream\n");
             ret = EXIT_FAILURE;
+        }
+
+        // The context of the same thread in the thread list, which dbghelp
+        // captures itself.
+        if (cbPcOffset &&
+            MiniDumpReadDumpStream((PVOID)pBase, ThreadListStream, &pDir, &pStream, &cbStream) &&
+            cbStream >= sizeof(ULONG32)) {
+            auto pThreadList = static_cast<const MINIDUMP_THREAD_LIST *>(pStream);
+            ULONG32 nThreads = pThreadList->NumberOfThreads;
+            if (sizeof(ULONG32) + (ULONG64)nThreads * sizeof(MINIDUMP_THREAD) <= cbStream) {
+                for (ULONG32 i = 0; i < nThreads; ++i) {
+                    const MINIDUMP_THREAD &thread = pThreadList->Threads[i];
+                    if (thread.ThreadId == pException->ThreadId &&
+                        readPc(pBase, dwFileSize, cbPcOffset, thread.ThreadContext, &pc)) {
+                        printf("ThreadListPC=0x%llx\n", pc);
+                    }
+                }
+            }
         }
     } else {
         fprintf(stderr, "error: no exception stream\n");
@@ -132,14 +165,26 @@ main(int argc, char **argv)
     }
 
     if (MiniDumpReadDumpStream((PVOID)pBase, CommentStreamA, &pDir, &pStream, &cbStream)) {
-        // The comment may span several lines, so only print the first.
+        // The comment may span several lines, so print the first as Comment,
+        // and any others as Comment2, Comment3, and so on.
         const char *pComment = static_cast<const char *>(pStream);
         size_t len = strnlen(pComment, cbStream);
-        const char *pNewline = static_cast<const char *>(memchr(pComment, '\n', len));
-        if (pNewline) {
-            len = pNewline - pComment;
+        unsigned nLine = 1;
+        while (len) {
+            const char *pNewline = static_cast<const char *>(memchr(pComment, '\n', len));
+            size_t lineLen = pNewline ? (size_t)(pNewline - pComment) : len;
+            if (nLine == 1) {
+                printf("Comment=%.*s\n", (int)lineLen, pComment);
+            } else {
+                printf("Comment%u=%.*s\n", nLine, (int)lineLen, pComment);
+            }
+            ++nLine;
+            if (!pNewline) {
+                break;
+            }
+            len -= lineLen + 1;
+            pComment = pNewline + 1;
         }
-        printf("Comment=%.*s\n", (int)len, pComment);
     } else {
         fprintf(stderr, "error: no comment stream\n");
         ret = EXIT_FAILURE;
