@@ -31,13 +31,8 @@
 
 #include "macros.h"
 
-#if defined(__MINGW32__)
-
-#define PF_FASTFAIL_AVAILABLE 23
-
-BOOL WINAPI IsProcessorFeaturePresent(DWORD ProcessorFeature);
-
-#define FAST_FAIL_FATAL_APP_EXIT 7
+// mingw-w64 provides __fastfail since v11
+#if defined(__MINGW32__) && !defined(__MINGW_FASTFAIL_IMPL)
 
 #if defined(_M_ARM64)
 
@@ -79,7 +74,7 @@ void __fastfail(unsigned int code) {
 
 #endif // !_M_ARM64
 
-#endif // __MINGW32__
+#endif // __MINGW32__ && !__MINGW_FASTFAIL_IMPL
 
 int
 main(int argc, char *argv[])
