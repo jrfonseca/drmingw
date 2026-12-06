@@ -8,6 +8,7 @@ endif ()
 project (drmingw-test-apps)
 
 include (CheckCSourceCompiles)
+include (CheckCXXSourceCompiles)
 
 # Put the executables directly in the build directory.  The generator
 # expression stops multi-config generators from appending a per-config
@@ -17,8 +18,73 @@ unset (CMAKE_LIBRARY_OUTPUT_DIRECTORY)
 
 set (CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/../../cmake)
 
-include (StaticCRT)
 include (TargetArch)
+
+if (MINGW)
+    # Unlike the shipping binaries, the test apps don't need to link the
+    # toolchain's runtime libraries (libgcc, libstdc++, libc++, etc.)
+    # statically, and linking them dynamically exercises unwinding across, and
+    # looking up symbols in, DLLs without debug info, as MinGW apps usually
+    # ship them.  So copy the runtime DLLs next to the apps, stripped, so that
+    # the apps run on machines without the toolchain, e.g., when downloaded
+    # from another CI job.  Copying any which the apps don't need is harmless.
+    execute_process (
+        COMMAND ${CMAKE_C_COMPILER} -dumpmachine
+        OUTPUT_VARIABLE _triple
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    get_filename_component (_compiler_dir "${CMAKE_C_COMPILER}" DIRECTORY)
+    # The target prefix of the compiler's name (e.g., x86_64-w64-mingw32),
+    # which llvm-mingw names its per-target directories after, whereas
+    # -dumpmachine gives x86_64-w64-windows-gnu
+    get_filename_component (_compiler_name "${CMAKE_C_COMPILER}" NAME)
+    string (REGEX REPLACE "-(gcc|clang|cc)(-.*)?(\\.exe)?$" "" _prefix "${_compiler_name}")
+    set (_runtime_dlls)
+    foreach (_dll IN ITEMS
+        libgcc_s_seh-1.dll libgcc_s_dw2-1.dll libgcc_s_sjlj-1.dll
+        libstdc++-6.dll libssp-0.dll libwinpthread-1.dll
+        libc++.dll libunwind.dll
+    )
+        # GCC finds its own runtime DLLs in its library directories, but
+        # others ship them in bin directories.
+        execute_process (
+            COMMAND ${CMAKE_C_COMPILER} -print-file-name=${_dll}
+            OUTPUT_VARIABLE _path
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
+        if (NOT IS_ABSOLUTE "${_path}" OR NOT EXISTS "${_path}")
+            foreach (_dir IN ITEMS
+                "${_compiler_dir}"
+                "${_compiler_dir}/../${_triple}/bin"
+                "${_compiler_dir}/../${_prefix}/bin"
+            )
+                if (EXISTS "${_dir}/${_dll}")
+                    set (_path "${_dir}/${_dll}")
+                    break ()
+                endif ()
+            endforeach ()
+        endif ()
+        if (IS_ABSOLUTE "${_path}" AND EXISTS "${_path}")
+            list (APPEND _runtime_dlls "${_path}")
+        endif ()
+    endforeach ()
+    message (STATUS "Runtime DLLs: ${_runtime_dlls}")
+    if (NOT CMAKE_STRIP)
+        message (SEND_ERROR "strip not found")
+    endif ()
+    foreach (_path IN LISTS _runtime_dlls)
+        # Some toolchains (e.g., Ubuntu's mingw-w64) ship their runtime DLLs
+        # with full DWARF, others stripped
+        get_filename_component (_dll "${_path}" NAME)
+        execute_process (
+            COMMAND ${CMAKE_STRIP} --strip-unneeded -o ${CMAKE_BINARY_DIR}/${_dll} ${_path}
+            RESULT_VARIABLE _result
+        )
+        if (NOT _result EQUAL 0)
+            message (SEND_ERROR "failed to strip ${_path}")
+        endif ()
+    endforeach ()
+endif ()
 
 if (MSVC)
     # Unlike the shipping binaries, the test apps don't need the static CRT,
