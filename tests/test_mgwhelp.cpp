@@ -267,6 +267,22 @@ main(int argc, char **argv)
             checkExport(hProcess, "kernel32", "Sleep");
         }
 
+        // Test the fallback to the nearest preceding DLL export, with a DLL
+        // without symbols, which DbgHelp doesn't know about, as the process
+        // wasn't invaded, so that neither can name addresses within it.
+        HMODULE hExportDll = LoadLibraryA("test_mgwhelp_export.dll");
+        test_line(hExportDll != NULL, "LoadLibraryA(\"test_mgwhelp_export.dll\")");
+        if (!hExportDll) {
+            test_diagnostic_last_error();
+        } else {
+            PBYTE pExport = (PBYTE)GetProcAddress(hExportDll, "test_mgwhelp_export_b");
+            test_line(pExport != NULL, "GetProcAddress(\"test_mgwhelp_export_b\")");
+            if (pExport) {
+                checkSym(hProcess, pExport + 1, "test_mgwhelp_export_b", 1);
+            }
+            FreeLibrary(hExportDll);
+        }
+
         ok = SymCleanup(hProcess);
         test_line(ok, "SymCleanup()");
         if (!ok) {

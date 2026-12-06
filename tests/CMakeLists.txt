@@ -14,6 +14,16 @@ target_link_libraries (test_mgwhelp
     shlwapi
 )
 add_dependencies (check test_mgwhelp)
+
+# A DLL without symbols, which test_mgwhelp loads at runtime
+add_library (test_mgwhelp_export MODULE test_mgwhelp_export.c)
+set_target_properties (test_mgwhelp_export PROPERTIES
+    PREFIX ""
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+)
+target_link_options (test_mgwhelp_export PRIVATE -s)
+add_dependencies (test_mgwhelp test_mgwhelp_export)
 add_test (
     NAME test_mgwhelp
     COMMAND test_mgwhelp
