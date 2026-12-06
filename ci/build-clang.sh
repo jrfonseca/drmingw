@@ -11,7 +11,12 @@ set -eux
 #
 
 mkdir -p downloads
-test -f downloads/$llvm_archive || wget -q -O downloads/$llvm_archive https://github.com/mstorsjo/llvm-mingw/releases/download/$llvm_release/$llvm_archive
+if ! test -f downloads/$llvm_archive
+then
+	wget -q -O downloads/$llvm_archive.tmp https://github.com/mstorsjo/llvm-mingw/releases/download/$llvm_release/$llvm_archive
+	echo "$llvm_sum  downloads/$llvm_archive.tmp" | sha256sum --check --quiet
+	mv downloads/$llvm_archive.tmp downloads/$llvm_archive
+fi
 test -d downloads/$llvm_basename || tar -xJf downloads/$llvm_archive -C downloads
 
 rm -f downloads/llvm-mingw
