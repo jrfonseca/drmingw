@@ -168,6 +168,24 @@ checkExport(HANDLE hProcess,
 }
 
 
+// Load a module through the ANSI entry point.
+static void
+loadModule(HANDLE hProcess, HMODULE hModule)
+{
+    char szImageName[MAX_PATH];
+    GetModuleFileNameA(hModule, szImageName, _countof(szImageName));
+    DWORD64 BaseOfDll = (DWORD64)(UINT_PTR)hModule;
+    DWORD64 dwRet = SymLoadModuleEx(hProcess, NULL, szImageName, NULL, BaseOfDll, 0, NULL, 0);
+    bool ok = dwRet == BaseOfDll;
+    test_line(ok, "SymLoadModuleEx(\"%s\")", szImageName);
+    if (!ok) {
+        test_diagnostic("SymLoadModuleEx() = 0x%llx (expected 0x%llx)",
+                        (unsigned long long)dwRet, (unsigned long long)BaseOfDll);
+        test_diagnostic_last_error();
+    }
+}
+
+
 
 static const DWORD foo_line = __LINE__; static int foo(int a, int b) {
     return a * b;
@@ -224,11 +242,17 @@ main(int argc, char **argv)
         test_line(GetProcAddress(hMgwHelpDll, "SymGetOptions@0") == NULL, "!GetProcAddress(\"SymGetOptions\")");
     }
 
-    ok = SymInitialize(hProcess, "", TRUE);
+    // Don't invade the process, but load the modules we look up in ourselves,
+    // so that every lookup below uses the modules that MgwSymLoadModuleEx
+    // registered.
+    ok = SymInitialize(hProcess, "", FALSE);
     test_line(ok, "SymInitialize()");
     if (!ok) {
         test_diagnostic_last_error();
     } {
+        loadModule(hProcess, GetModuleHandleA(NULL));
+        loadModule(hProcess, GetModuleHandleA("kernel32"));
+
         checkSymLine(hProcess, (PVOID)&foo, "foo", __FILE__, foo_line, 0);
 
         checkSymLine(hProcess, (PVOID)&interleaved_a1, "interleaved_a1", __FILE__, interleaved_a1_line, 0);
