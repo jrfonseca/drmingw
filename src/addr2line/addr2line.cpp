@@ -77,6 +77,9 @@ callback(HANDLE hProcess, ULONG ActionCode, ULONG64 CallbackData, ULONG64 UserCo
 int
 wmain(int argc, wchar_t **argv)
 {
+    // Wine 10.0's UCRT writes wide characters to stderr one byte at a time
+    // unless it is explicitly unbuffered, which fails in Unicode mode
+    setvbuf(stderr, nullptr, _IONBF, 0);
     _setmode(_fileno(stdout), _O_U8TEXT);
     _setmode(_fileno(stderr), _O_U8TEXT);
 

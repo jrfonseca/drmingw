@@ -320,6 +320,9 @@ wmain(int argc, wchar_t **argv)
 #endif
 #endif
 
+    // Wine 10.0's UCRT writes wide characters to stderr one byte at a time
+    // unless it is explicitly unbuffered, which fails in Unicode mode
+    setvbuf(stderr, nullptr, _IONBF, 0);
     _setmode(_fileno(stderr), _O_U8TEXT);
 
     /*
