@@ -210,7 +210,9 @@ class ObjParser:
 
     export_address_binutils_re = re.compile(r'^\s+\[\s*(?P<idx>[0-9]+)\] \+base\[\s*(?P<ord>[0-9]+)\]\s+[0-9a-f]+\s+(?:Forwarder RVA -- (?P<alias>\S+)|Export RVA)$')
 
-    export_name_binutils_re = re.compile(r'^\s+\[\s*(?P<idx>[0-9]+)\] (?P<name>\S+)$')
+    # Newer binutils (2.45.90+) add ordinal and hint columns
+    export_name_binutils_re = re.compile(r'^\s+\[\s*(?P<idx>[0-9]+)\](?: \+base\[\s*[0-9]+\]\s+[0-9a-f]+)? (?P<name>\S+)$')
+    export_name_header_binutils_re = re.compile(r'^\s+Ordinal\s+Hint\s+Name$')
     def parse_exports_binutils(self):
 
         addresses = {}
@@ -224,10 +226,14 @@ class ObjParser:
 
         self.consume('')
 
-        self.consume('[Ordinal/Name Pointer] Table')
+        # Newer binutils append " -- Ordinal Base N"
+        line = self.consume()
+        assert line.startswith('[Ordinal/Name Pointer] Table')
         symbols = []
         while self.lookahead:
             line = self.consume()
+            if self.export_name_header_binutils_re.match(line):
+                continue
             mo = self.export_name_binutils_re.match(line)
             assert mo
 
