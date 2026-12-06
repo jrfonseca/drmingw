@@ -7,7 +7,39 @@ on:
   - cron: '0 0 1 * *' # monthly
 
 jobs:
+  # The test apps are built by separate jobs, whose artifacts the build jobs
+  # download, so that apps built on one OS or by one toolchain can be tested on
+  # another.
+  apps-native:
+    runs-on: windows-2025-vs2026
+    strategy:
+      matrix:
+        target: [mingw64, mingw32]
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+    - name: Cache Downloads
+      id: cache-downloads
+      uses: actions/cache@v5
+      with:
+        path: |
+          downloads/*.7z
+          downloads/*.zip
+        key: ${{ runner.os }}-${{ hashFiles('ci/dependencies.ps1') }}
+    - name: Build
+      run: .\ci\build.ps1 -target ${{ matrix.target }} -stage apps
+    - uses: actions/upload-artifact@v7
+      with:
+        name: apps-native-${{ matrix.target }}
+        path: |
+          build/apps/*/apps.json
+          build/apps/*/*.exe
+          build/apps/*/*.pdb
+        if-no-files-found: error
+
   build-native:
+    needs: apps-native
     runs-on: windows-2025-vs2026
     strategy:
       matrix:
@@ -27,8 +59,12 @@ jobs:
         key: ${{ runner.os }}-${{ hashFiles('ci/dependencies.ps1') }}
     - run: Get-Host | Select-Object Version
     - run: python -m pip install gcovr
+    - uses: actions/download-artifact@v8
+      with:
+        name: apps-native-${{ matrix.target }}
+        path: build/apps
     - name: Build
-      run: .\ci\build.ps1 -target ${{ matrix.target }} -coverage
+      run: .\ci\build.ps1 -target ${{ matrix.target }} -coverage -stage main
     - name: codecov
       uses: codecov/codecov-action@v6
       if: "!(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))"
@@ -45,7 +81,26 @@ jobs:
         path: build/mingw??/drmingw-*.7z
         if-no-files-found: error
 
+  apps-cross-gcc:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+    - run: sudo apt-get update -qq
+    - run: sudo apt-get install -yqq --install-recommends mingw-w64 ninja-build cmake
+    - run: CI_STAGE=apps ci/build.sh
+    - uses: actions/upload-artifact@v7
+      with:
+        name: apps-cross-gcc
+        path: |
+          build/apps/*/apps.json
+          build/apps/*/*.exe
+          build/apps/*/*.pdb
+        if-no-files-found: error
+
   build-cross-gcc:
+    needs: apps-cross-gcc
     runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v6
@@ -55,9 +110,40 @@ jobs:
     - run: sudo dpkg --add-architecture i386
     - run: sudo apt-get update -qq
     - run: sudo apt-get install -yqq --install-recommends mingw-w64 ninja-build nsis cmake xinit xwayland-run wine wine64 wine32:i386
-    - run: ci/build.sh
+    - uses: actions/download-artifact@v8
+      with:
+        name: apps-cross-gcc
+        path: build/apps
+    - run: CI_STAGE=main ci/build.sh
+
+  apps-cross-clang:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+    - name: Cache Downloads
+      id: cache-downloads
+      uses: actions/cache@v5
+      with:
+        path: downloads/*.xz
+        key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
+    - uses: docker/setup-buildx-action@v4
+    - uses: crazy-max/ghaction-github-runtime@v4
+    - run: CI_STAGE=apps build_script=ci/build-clang.sh ci/build-docker.sh
+    - uses: actions/upload-artifact@v7
+      with:
+        name: apps-cross-clang
+        path: |
+          build/docker-winehq/apps/*/apps.json
+          build/docker-winehq/apps/*/*.exe
+          build/docker-winehq/apps/*/*.pdb
+        if-no-files-found: error
 
   build-cross-clang:
+    needs: apps-cross-clang
     runs-on: ubuntu-24.04
     permissions:
       actions: write
@@ -74,7 +160,11 @@ jobs:
         key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
     - uses: docker/setup-buildx-action@v4
     - uses: crazy-max/ghaction-github-runtime@v4
-    - run: build_script=ci/build-clang.sh ci/build-docker.sh
+    - uses: actions/download-artifact@v8
+      with:
+        name: apps-cross-clang
+        path: build/docker-winehq/apps
+    - run: CI_STAGE=main build_script=ci/build-clang.sh ci/build-docker.sh
     - name: Upload artifact
       if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
       uses: actions/upload-artifact@v7

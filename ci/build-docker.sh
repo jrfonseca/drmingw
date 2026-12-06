@@ -17,6 +17,7 @@ docker_run () {
 	    -w "$PWD" \
 	    -e "BUILD_DIR=$PWD/build/docker-$docker_file" \
 	    -e "COVERAGE=${COVERAGE:-0}" \
+	    -e "CI_STAGE=${CI_STAGE:-all}" \
 	    -u "$(id -u):$(id -g)" \
 	    $docker_tag \
 	    "$@"

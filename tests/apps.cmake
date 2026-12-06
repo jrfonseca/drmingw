@@ -29,15 +29,13 @@ set (CATCHSEGV_APPS_TESTS
     time_out_orphan
 )
 
-# Under Wine 10 (but neither 9.0 nor 11.23), a 64-bit debugger attaching to a
-# 32-bit process makes the break-in thread start at a truncated address, so
-# drmingw reports that thread's crash rather than the debuggee's.  This is
-# marked as an expected failure, so that it's noticed once fixed.
-set (TEST_APPS_JIT_CROSS_ARCH_XFAIL FALSE)
+# Whether the tests run under Wine, and which version
+set (TEST_APPS_WINE FALSE)
 if (CMAKE_CROSSCOMPILING_EMULATOR)
     list (GET CMAKE_CROSSCOMPILING_EMULATOR 0 _emulator)
     get_filename_component (_emulator_name "${_emulator}" NAME)
     if (_emulator_name MATCHES "^wine(64)?$")
+        set (TEST_APPS_WINE TRUE)
         execute_process (
             COMMAND "${_emulator}" --version
             OUTPUT_VARIABLE _wine_version
@@ -45,12 +43,19 @@ if (CMAKE_CROSSCOMPILING_EMULATOR)
             OUTPUT_STRIP_TRAILING_WHITESPACE
         )
         if (_wine_version MATCHES "^wine-([0-9]+(\\.[0-9]+)*)")
-            set (_wine_version ${CMAKE_MATCH_1})
-            if (_wine_version VERSION_GREATER_EQUAL 10 AND _wine_version VERSION_LESS 11)
-                set (TEST_APPS_JIT_CROSS_ARCH_XFAIL TRUE)
-            endif ()
+            set (TEST_APPS_WINE_VERSION ${CMAKE_MATCH_1})
         endif ()
     endif ()
+endif ()
+
+# Under Wine 10 (but neither 9.0 nor 11.23), a 64-bit debugger attaching to a
+# 32-bit process makes the break-in thread start at a truncated address, so
+# drmingw reports that thread's crash rather than the debuggee's.  This is
+# marked as an expected failure, so that it's noticed once fixed.
+set (TEST_APPS_JIT_CROSS_ARCH_XFAIL FALSE)
+if (TEST_APPS_WINE_VERSION AND
+    TEST_APPS_WINE_VERSION VERSION_GREATER_EQUAL 10 AND TEST_APPS_WINE_VERSION VERSION_LESS 11)
+    set (TEST_APPS_JIT_CROSS_ARCH_XFAIL TRUE)
 endif ()
 
 # These need a real Windows console.
@@ -85,6 +90,14 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
         message (STATUS "Test apps: skipping ${TEST_APPS_DIR}, as ${CATCHSEGV_ARCH} catchsegv can't debug ${TEST_APPS_ARCH} apps")
         continue ()
     endif ()
+    # Wine's DbgHelp can't read PDBs, so MSVC builds' stack traces would lack
+    # symbols.
+    string (JSON TEST_APPS_COMPILER_ID GET "${TEST_APPS_JSON}" compiler_id)
+    if (TEST_APPS_WINE AND TEST_APPS_COMPILER_ID STREQUAL "MSVC")
+        message (STATUS "Test apps: skipping ${TEST_APPS_DIR}, as Wine can't read PDBs")
+        continue ()
+    endif ()
+
     message (STATUS "Test apps: ${TEST_APPS_DIR}")
     if (TEST_APPS_ARCH STREQUAL CATCHSEGV_ARCH)
         set (TEST_APPS_CROSS_ARCH FALSE)

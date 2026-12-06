@@ -41,15 +41,22 @@ fi
 # Build the test apps, which the main builds' tests run
 #
 
-test_apps=
-for target in $targets
-do
-	apps=$BUILD_DIR/apps/clang-$(compiler_major $target)-${target%%-*}
-	cmake_ -B $apps -S tests/apps -G Ninja --toolchain $PWD/ci/toolchain/$target.cmake -DCMAKE_BUILD_TYPE=Debug
-	cmake --build $apps --target all
-	# Builds that catchsegv can't debug are skipped, so pass them all
-	test_apps="$test_apps${test_apps:+;}$apps"
-done
+if [ "$CI_STAGE" != main ]
+then
+	for target in $targets
+	do
+		apps=$BUILD_DIR/apps/clang-$(compiler_major $target)-${target%%-*}
+		cmake_ -B $apps -S tests/apps -G Ninja --toolchain $PWD/ci/toolchain/$target.cmake -DCMAKE_BUILD_TYPE=Debug
+		cmake --build $apps --target all
+	done
+fi
+
+if [ "$CI_STAGE" = apps ]
+then
+	exit 0
+fi
+
+test_apps=$(test_apps_list $BUILD_DIR/apps)
 
 
 #

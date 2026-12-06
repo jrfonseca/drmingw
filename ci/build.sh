@@ -26,16 +26,23 @@ python3 --version
 # Build the test apps, which the main builds' tests run
 #
 
-gcc_version=$(compiler_major x86_64-w64-mingw32-gcc-win32)
-apps64=$BUILD_DIR/apps/gcc-$gcc_version-x86_64
-apps32=$BUILD_DIR/apps/gcc-$gcc_version-i686
-cmake_mingw64 -B $apps64 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build $apps64 --target all
-cmake_mingw32 -B $apps32 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build $apps32 --target all
+if [ "$CI_STAGE" != main ]
+then
+	gcc_version=$(compiler_major x86_64-w64-mingw32-gcc-win32)
+	apps64=$BUILD_DIR/apps/gcc-$gcc_version-x86_64
+	apps32=$BUILD_DIR/apps/gcc-$gcc_version-i686
+	cmake_mingw64 -B $apps64 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug
+	cmake --build $apps64 --target all
+	cmake_mingw32 -B $apps32 -S tests/apps -G Ninja -DCMAKE_BUILD_TYPE=Debug
+	cmake --build $apps32 --target all
+fi
 
-# Builds that catchsegv can't debug are skipped, so pass them all
-test_apps="$apps64;$apps32"
+if [ "$CI_STAGE" = apps ]
+then
+	exit 0
+fi
+
+test_apps=$(test_apps_list $BUILD_DIR/apps)
 
 
 #

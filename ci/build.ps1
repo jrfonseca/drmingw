@@ -2,7 +2,12 @@ param (
     [ValidateSet('mingw64','mingw32')][string]$target = 'mingw64',
     [string]$buildRoot = 'build',
     [ValidateSet('', 'Debug', 'Release', 'RelWithDebInfo', 'MinSizeRel')][string]$config = '',
-    [switch]$coverage = $false  # https://stackoverflow.com/q/5079413
+    [switch]$coverage = $false,  # https://stackoverflow.com/q/5079413
+    # apps: only build the test apps, into $buildRoot\apps
+    # main: only build and test the main project, against whatever test app
+    #       builds are in $buildRoot\apps (e.g., downloaded from another job)
+    # all: both
+    [ValidateSet('all', 'apps', 'main')][string]$stage = 'all'
 )
 
 # https://stackoverflow.com/a/48999101
@@ -135,37 +140,43 @@ Exec { cmake --version }
 # Build the test apps, which the main build's tests run
 #
 
-# MinGW GCC
-$gccVersion = (gcc -dumpversion) -replace '[^0-9].*$', ''
-if ($target -eq "mingw64") {
-    $gccApps = "$buildRoot\apps\gcc-$gccVersion-x86_64"
-} else {
-    $gccApps = "$buildRoot\apps\gcc-$gccVersion-i686"
+if ($stage -ne 'main') {
+    # MinGW GCC
+    $gccVersion = (gcc -dumpversion) -replace '[^0-9].*$', ''
+    if ($target -eq "mingw64") {
+        $gccApps = "$buildRoot\apps\gcc-$gccVersion-x86_64"
+    } else {
+        $gccApps = "$buildRoot\apps\gcc-$gccVersion-i686"
+    }
+    Exec { cmake "-S" tests\apps "-B" $gccApps -G "Ninja" "-DCMAKE_BUILD_TYPE=Debug" }
+    Exec { cmake --build $gccApps }
+    # MSVC 32-bits
+    # https://github.com/microsoft/vswhere/wiki/Find-VC#powershell
+    $product = & "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json | Select-Object -First 1
+    $productVersion = [System.Version]$product.installationVersion
+    if ($product.DisplayName -notmatch '^.* (?<year>\d\d\d\d)$') {
+    	throw
+    }
+    $msvcYear = $Matches.year
+    $generator = "Visual Studio $($productVersion.Major) $msvcYear"
+    Write-Host "Using $generator"
+    $msvc32Apps = "$buildRoot\apps\msvc-$msvcYear-x86"
+    Exec { cmake "-S" tests\apps "-B" $msvc32Apps -G "$generator" -A Win32 }
+    Exec { cmake --build $msvc32Apps --config Debug "--" /verbosity:minimal /maxcpucount }
+    if ($target -eq "mingw64") {
+        # MSVC 64-bits
+        $msvc64Apps = "$buildRoot\apps\msvc-$msvcYear-x86_64"
+        Exec { cmake "-S" tests\apps "-B" $msvc64Apps -G "$generator" -A x64 }
+        Exec { cmake --build $msvc64Apps --config Debug "--" /verbosity:minimal /maxcpucount }
+    }
 }
-Exec { cmake "-S" tests\apps "-B" $gccApps -G "Ninja" "-DCMAKE_BUILD_TYPE=Debug" }
-Exec { cmake --build $gccApps }
-$testApps = @($gccApps)
-# MSVC 32-bits
-# https://github.com/microsoft/vswhere/wiki/Find-VC#powershell
-$product = & "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json | Select-Object -First 1
-$productVersion = [System.Version]$product.installationVersion
-if ($product.DisplayName -notmatch '^.* (?<year>\d\d\d\d)$') {
-	throw
+
+if ($stage -eq 'apps') {
+    exit 0
 }
-$msvcYear = $Matches.year
-$generator = "Visual Studio $($productVersion.Major) $msvcYear"
-Write-Host "Using $generator"
-$msvc32Apps = "$buildRoot\apps\msvc-$msvcYear-x86"
-Exec { cmake "-S" tests\apps "-B" $msvc32Apps -G "$generator" -A Win32 }
-Exec { cmake --build $msvc32Apps --config Debug "--" /verbosity:minimal /maxcpucount }
-$testApps += $msvc32Apps
-if ($target -eq "mingw64") {
-    # MSVC 64-bits
-    $msvc64Apps = "$buildRoot\apps\msvc-$msvcYear-x86_64"
-    Exec { cmake "-S" tests\apps "-B" $msvc64Apps -G "$generator" -A x64 }
-    Exec { cmake --build $msvc64Apps --config Debug "--" /verbosity:minimal /maxcpucount }
-    $testApps += $msvc64Apps
-}
+
+# Builds that catchsegv can't debug are skipped, so pass them all
+$testApps = @(Get-ChildItem -Path "$buildRoot\apps\*\apps.json" -ErrorAction SilentlyContinue | ForEach-Object { $_.Directory.FullName })
 
 #
 # Configure

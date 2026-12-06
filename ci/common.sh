@@ -41,12 +41,50 @@ compiler_major () {
 
 
 #
+# Build stages (set with CI_STAGE):
+#
+# - apps: only build the test apps, into $BUILD_DIR/apps
+# - main: only build and test the main project, against whatever test app
+#   builds are in $BUILD_DIR/apps (e.g., downloaded from another CI job)
+# - all: both (the default)
+#
+
+CI_STAGE=${CI_STAGE:-all}
+case "$CI_STAGE" in
+apps|main|all)
+	;;
+*)
+	echo "error: unknown CI_STAGE '$CI_STAGE'" 1>&2
+	exit 1
+	;;
+esac
+
+# The test app builds in the given directory, as a CMake list.  Builds that
+# catchsegv can't debug are skipped, so it's safe to pass them all.
+test_apps_list () {
+	local dir list=
+	for dir in "$1"/*/
+	do
+		if test -f "$dir/apps.json"
+		then
+			list="$list${list:+;}${dir%/}"
+		fi
+	done
+	echo "$list"
+}
+
+
+#
 # Setup WINE
 #
 
 if [[ -v WSL_DISTRO_NAME ]]
 then
 	WINE=/usr/bin/env
+elif [ "$CI_STAGE" = apps ]
+then
+	# Not needed to build the test apps
+	WINE=
 else
 	WINE=${WINE:-$(which wine)}
 fi
@@ -59,7 +97,7 @@ BUILD_DIR=${BUILD_DIR:-$PWD/build}
 
 mkdir -p $BUILD_DIR
 
-if [[ ! -v WSL_DISTRO_NAME ]]
+if [[ ! -v WSL_DISTRO_NAME ]] && [ -n "$WINE" ]
 then
 	$WINE --version
 
