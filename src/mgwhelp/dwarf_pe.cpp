@@ -195,7 +195,21 @@ mgwhelp_dwarf_pe_init(HANDLE hFile,
     assert(dwFileSizeHi == 0);
 #endif
 
+    if (pe_obj->nFileSize < sizeof *pe_obj->pDosHeader ||
+        pe_obj->pDosHeader->e_magic != IMAGE_DOS_SIGNATURE) {
+        OutputDebug("MGWHELP: %ls - not a PE image\n", image);
+        goto no_intfc;
+    }
+    if ((SIZE_T)pe_obj->pDosHeader->e_lfanew + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) >
+        pe_obj->nFileSize) {
+        OutputDebug("MGWHELP: %ls - not a PE image\n", image);
+        goto no_intfc;
+    }
     pe_obj->pNtHeaders = (PIMAGE_NT_HEADERS)(pe_obj->lpFileBase + pe_obj->pDosHeader->e_lfanew);
+    if (pe_obj->pNtHeaders->Signature != IMAGE_NT_SIGNATURE) {
+        OutputDebug("MGWHELP: %ls - not a PE image\n", image);
+        goto no_intfc;
+    }
     pe_obj->Sections = (PIMAGE_SECTION_HEADER)((PBYTE)pe_obj->pNtHeaders + sizeof(DWORD) +
                                                sizeof(IMAGE_FILE_HEADER) +
                                                pe_obj->pNtHeaders->FileHeader.SizeOfOptionalHeader);
