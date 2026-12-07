@@ -1,0 +1,42 @@
+name: apt-get install
+description: >
+  Install Ubuntu packages, keeping the downloaded packages between runs, so
+  that a slow or stalled mirror doesn't hold up the build.
+inputs:
+  packages:
+    description: The packages to install, separated by spaces
+    required: true
+runs:
+  using: composite
+  steps:
+  # The runner image's lists, and so the package versions apt picks, change
+  # with each image release, so key the cache on it.
+  - id: image
+    shell: bash
+    run: echo "version=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+  - uses: actions/cache@v5
+    with:
+      path: ~/.cache/apt/*.deb
+      key: apt-${{ github.job }}-${{ steps.image.outputs.version }}
+      restore-keys: apt-${{ github.job }}-
+  - shell: bash
+    env:
+      PACKAGES: ${{ inputs.packages }}
+    run: |
+      set -eux
+      cache=$HOME/.cache/apt
+      mkdir -p "$cache/partial"
+      # Retry, rather than wait forever on, stalled downloads.
+      apt_get() {
+        sudo apt-get -qq \
+          -o Dir::Cache::Archives="$cache" \
+          -o Acquire::Retries=5 \
+          -o Acquire::http::Timeout=30 \
+          -o Acquire::https::Timeout=30 \
+          "$@"
+      }
+      apt_get update
+      apt_get install -y --no-install-recommends $PACKAGES
+      # Drop superseded packages, so the cache doesn't grow forever.
+      apt_get autoclean
+      sudo chown -R "$(id -u):$(id -g)" "$cache"
