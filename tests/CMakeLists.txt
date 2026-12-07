@@ -527,3 +527,12 @@ if (WINESERVER_PROGRAM)
 
     set_tests_properties (${WINE_TESTS} PROPERTIES FIXTURES_REQUIRED wineserver)
 endif ()
+
+
+#
+# Fail tests which hang, instead of stalling the whole build.  Tests take a few
+# seconds at most, but they wait up to a minute for each step.
+#
+
+get_property (ALL_TESTS DIRECTORY PROPERTY TESTS)
+set_tests_properties (${ALL_TESTS} PROPERTIES TIMEOUT 300)
