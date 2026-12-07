@@ -26,6 +26,15 @@
  * `drmingw.exe -p <pid> -e <event>` the same way the system does when drmingw
  * is registered as the AeDebug debugger.
  *
+ *   test_drmingw_child.exe --tid <path/to/drmingw.exe>
+ *
+ * spawns `drmingw.exe -p <pid> -e <event> -t <tid>` with a suspended thread,
+ * which crashes only once drmingw resumes it, as is done for WinRT apps.
+ *
+ *   test_drmingw_child.exe --wait
+ *
+ * merely waits, for drmingw to attach to it by name.
+ *
  * It's built both by the main project, and by this one, so that drmingw's
  * JIT attachment is tested against every toolchain and architecture the test
  * apps are built with.
@@ -108,18 +117,83 @@ jitFilter(PEXCEPTION_POINTERS pExceptionInfo)
 }
 
 
+static DWORD WINAPI
+faultingThread(LPVOID lpParameter)
+{
+    (void)lpParameter;
+    FaultingFunction();
+    return 0;
+}
+
+
+// Spawn drmingw to attach and resume a suspended thread, which then crashes.
+static int
+resumeThread(void)
+{
+    HANDLE hThread = CreateThread(NULL, 0, faultingThread, NULL, CREATE_SUSPENDED, NULL);
+    if (!hThread) {
+        fprintf(stderr, "child: CreateThread failed (%lu)\n", GetLastError());
+        return EXIT_FAILURE;
+    }
+
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE hEvent = CreateEventW(&sa, TRUE, FALSE, NULL);
+    if (!hEvent) {
+        fprintf(stderr, "child: CreateEvent failed (%lu)\n", GetLastError());
+        return EXIT_FAILURE;
+    }
+
+    wchar_t szCommand[MAX_PATH + 96];
+    _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" -p %lu -e %Iu -t %lu", g_szDrMingw,
+               GetCurrentProcessId(), (UINT_PTR)hEvent, GetThreadId(hThread));
+    szCommand[_countof(szCommand) - 1] = L'\0';
+
+    STARTUPINFOW si = {};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(NULL, szCommand, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+        fprintf(stderr, "child: CreateProcess(\"%ls\") failed (%lu)\n", szCommand, GetLastError());
+        return EXIT_FAILURE;
+    }
+    CloseHandle(pi.hThread);
+
+    HANDLE handles[2] = {hEvent, pi.hProcess};
+    DWORD dwRet = WaitForMultipleObjects(2, handles, FALSE, TIMEOUT_MS);
+    if (dwRet != WAIT_OBJECT_0) {
+        fprintf(stderr, "child: drmingw failed to attach (%lu)\n", dwRet);
+        return EXIT_FAILURE;
+    }
+
+    // drmingw terminates this process once the thread crashes
+    WaitForSingleObject(hThread, TIMEOUT_MS);
+    fprintf(stderr, "child: thread was not resumed, or survived the fault\n");
+    return EXIT_FAILURE;
+}
+
+
 int
 main(void)
 {
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv || argc != 2) {
-        fprintf(stderr, "usage: test_drmingw_child.exe <path/to/drmingw.exe>\n");
+    if (argv && argc == 2 && wcscmp(argv[1], L"--wait") == 0) {
+        Sleep(TIMEOUT_MS);
+        return EXIT_SUCCESS;
+    }
+    bool bTid = argv && argc == 3 && wcscmp(argv[1], L"--tid") == 0;
+    if (!argv || (argc != 2 && !bTid)) {
+        fprintf(stderr, "usage: test_drmingw_child.exe [--tid] <path/to/drmingw.exe>\n"
+                        "       test_drmingw_child.exe --wait\n");
         return EXIT_FAILURE;
     }
-    g_szDrMingw = argv[1];
+    g_szDrMingw = argv[argc - 1];
 
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+
+    if (bTid) {
+        return resumeThread();
+    }
+
     SetUnhandledExceptionFilter(jitFilter);
 
     FaultingFunction();

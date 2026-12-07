@@ -248,7 +248,12 @@ wmain(int argc, wchar_t **argv)
             if (optopt != '?') {
                 /* Invalid option.  */
                 wchar_t szErrMsg[512];
-                swprintf(szErrMsg, 512, L"Invalid option '%c'", optopt);
+                if (optopt) {
+                    swprintf(szErrMsg, 512, L"Invalid option '%c'", optopt);
+                } else {
+                    // Unrecognized long options, which leave optopt unset
+                    swprintf(szErrMsg, 512, L"Invalid option '%ls'", argv[optind - 1]);
+                }
                 MessageBoxW(NULL, szErrMsg, L"" PACKAGE, MB_OK | MB_ICONSTOP);
                 return 1;
             }

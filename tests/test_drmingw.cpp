@@ -29,6 +29,21 @@
  * Unless --no-ui is given, it then drives the Select All, Save As, About and
  * Exit menu commands.  These don't depend on the debuggee, so needn't be
  * tested with children built by every toolchain and for every architecture.
+ *
+ *   test_drmingw.exe --tid <path/to/test_drmingw_child.exe> <path/to/drmingw.exe>
+ *
+ * does the same, but the child has drmingw resume a suspended thread (`-t`),
+ * which crashes.
+ *
+ *   test_drmingw.exe --name <path/to/test_drmingw_child.exe> <path/to/drmingw.exe>
+ *
+ * attaches drmingw to a copy of the child by its process name, and checks
+ * drmingw reports the attach breakpoint.
+ *
+ *   test_drmingw.exe --options <path/to/drmingw.exe>
+ *
+ * checks the message boxes drmingw shows for help, version, and command line
+ * errors, and when it fails to attach.
  */
 
 
@@ -443,6 +458,70 @@ normalizeNewlines(const std::wstring &text)
 }
 
 
+// Concatenate the text of a dialog's static controls, e.g., a message box's
+// message.
+static BOOL CALLBACK
+appendStaticTextProc(HWND hWnd, LPARAM lParam)
+{
+    wchar_t szClassName[256];
+    if (GetClassNameW(hWnd, szClassName, _countof(szClassName)) &&
+        _wcsicmp(szClassName, L"Static") == 0) {
+        std::wstring *pText = reinterpret_cast<std::wstring *>(lParam);
+        *pText += getWindowText(hWnd);
+        *pText += L'\n';
+    }
+    return TRUE;
+}
+
+
+// The dialog window may be found before its controls are created or given
+// their text, so poll until there's some.
+static std::wstring
+getDialogText(HWND hDlg)
+{
+    std::wstring text;
+    DWORD dwStart = GetTickCount();
+    do {
+        text.clear();
+        EnumChildWindows(hDlg, appendStaticTextProc, reinterpret_cast<LPARAM>(&text));
+        if (text.find_first_not_of(L"\n") != std::wstring::npos) {
+            break;
+        }
+        Sleep(100);
+    } while (GetTickCount() - dwStart < TIMEOUT_MS);
+    return text;
+}
+
+
+// Press a dialog's button, again and again, in case the dialog isn't ready to
+// process it yet, until it goes away.
+static bool
+dismissDialog(HWND hDlg, int nId, unsigned *pAttempts = NULL)
+{
+    bool ok = false;
+    unsigned attempts = 0;
+    DWORD dwStart = GetTickCount();
+    do {
+        // On Windows, the sole button of a MB_OK message box has the IDCANCEL
+        // ID, and commands from buttons it lacks are ignored.
+        if (nId == IDOK && !GetDlgItem(hDlg, IDOK) && GetDlgItem(hDlg, IDCANCEL)) {
+            nId = IDCANCEL;
+        }
+        ++attempts;
+        PostMessageW(hDlg, WM_COMMAND, MAKEWPARAM(nId, BN_CLICKED), 0);
+        DWORD dwAttemptStart = GetTickCount();
+        while (IsWindow(hDlg) && GetTickCount() - dwAttemptStart < ATTEMPT_TIMEOUT_MS) {
+            Sleep(100);
+        }
+        ok = !IsWindow(hDlg);
+    } while (!ok && GetTickCount() - dwStart < TIMEOUT_MS);
+    if (pAttempts) {
+        *pAttempts = attempts;
+    }
+    return ok;
+}
+
+
 static void
 testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess, bool bUi)
 {
@@ -544,19 +623,8 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess, bool bUi)
     HWND hAbout = waitForWindow(dwDrMingwProcessId, L"#32770", L"About");
     test_line(hAbout != NULL, "about dialog");
     if (hAbout) {
-        // Keep pressing OK, in case the dialog isn't ready to process it yet
-        bool ok = false;
         unsigned attempts = 0;
-        DWORD dwStart = GetTickCount();
-        do {
-            ++attempts;
-            PostMessageW(hAbout, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
-            DWORD dwAttemptStart = GetTickCount();
-            while (IsWindow(hAbout) && GetTickCount() - dwAttemptStart < ATTEMPT_TIMEOUT_MS) {
-                Sleep(100);
-            }
-            ok = !IsWindow(hAbout);
-        } while (!ok && GetTickCount() - dwStart < TIMEOUT_MS);
+        ok = dismissDialog(hAbout, IDOK, &attempts);
         test_line(ok, "about dialog dismissed (%u attempts)", attempts);
     }
 
@@ -572,11 +640,208 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess, bool bUi)
 }
 
 
+static bool
+spawn(const wchar_t *szExe, const wchar_t *szArgs, PROCESS_INFORMATION *pPi)
+{
+    wchar_t szCommand[MAX_PATH + 512];
+    _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" %ls", szExe, szArgs);
+    szCommand[_countof(szCommand) - 1] = L'\0';
+
+    STARTUPINFOW si = {};
+    si.cb = sizeof si;
+    *pPi = {};
+    bool ok = CreateProcessW(NULL, szCommand, NULL, NULL, FALSE, 0, NULL, NULL, &si, pPi) != FALSE;
+    test_line(ok, "CreateProcessW(\"%ls\")", szCommand);
+    if (!ok) {
+        test_diagnostic_last_error();
+        return false;
+    }
+    CloseHandle(pPi->hThread);
+    return true;
+}
+
+
+static void
+checkExit(HANDLE hProcess, DWORD dwExpectedExitCode, const wchar_t *szArgs)
+{
+    bool ok = WaitForSingleObject(hProcess, TIMEOUT_MS) == WAIT_OBJECT_0;
+    test_line(ok, "drmingw %ls exited", szArgs);
+    if (!ok) {
+        TerminateProcess(hProcess, EXIT_FAILURE);
+        return;
+    }
+    DWORD dwExitCode = STILL_ACTIVE;
+    GetExitCodeProcess(hProcess, &dwExitCode);
+    test_line(dwExitCode == dwExpectedExitCode, "drmingw %ls exit code %lu", szArgs, dwExitCode);
+}
+
+
+// Run drmingw with options which make it show a message box and exit.
+static void
+testMessageBox(const wchar_t *szDrMingw,
+               const wchar_t *szArgs,
+               const wchar_t *szExpected,
+               DWORD dwExpectedExitCode)
+{
+    PROCESS_INFORMATION pi;
+    if (!spawn(szDrMingw, szArgs, &pi)) {
+        return;
+    }
+
+    HWND hDlg = waitForWindow(pi.dwProcessId, L"#32770");
+    test_line(hDlg != NULL, "drmingw %ls message box", szArgs);
+    if (hDlg) {
+        std::wstring text = getDialogText(hDlg);
+        bool ok = text.find(szExpected) != std::wstring::npos;
+        test_line(ok, "drmingw %ls message \"%ls\"", szArgs, szExpected);
+        if (!ok) {
+            test_diagnostic("got \"%ls\"", text.c_str());
+        }
+        test_line(dismissDialog(hDlg, IDOK), "drmingw %ls message box dismissed", szArgs);
+    }
+
+    checkExit(pi.hProcess, dwExpectedExitCode, szArgs);
+    CloseHandle(pi.hProcess);
+}
+
+
+// Attach to a process which doesn't exist, which shows an error message box,
+// with Abort, Retry, and Ignore buttons.
+static void
+testAttachFailure(const wchar_t *szDrMingw)
+{
+    // Process IDs are multiples of 4, and this one is too high to be in use.
+    const wchar_t *szArgs = L"-p 2147483644";
+    PROCESS_INFORMATION pi;
+    if (!spawn(szDrMingw, szArgs, &pi)) {
+        return;
+    }
+
+    HWND hDlg;
+    std::wstring text;
+    while ((hDlg = waitForWindow(pi.dwProcessId, L"#32770")) != NULL) {
+        text = getDialogText(hDlg);
+        // Without administrator privileges, drmingw first warns it can't
+        // obtain debug privileges.
+        if (text.find(L"debug privileges") == std::wstring::npos) {
+            break;
+        }
+        test_diagnostic("%ls", text.c_str());
+        dismissDialog(hDlg, IDOK);
+    }
+    test_line(hDlg != NULL, "drmingw %ls error message box", szArgs);
+    if (hDlg) {
+        bool ok = text.find(L"DebugActiveProcess: ") != std::wstring::npos;
+        test_line(ok, "drmingw %ls error message", szArgs);
+        if (!ok) {
+            test_diagnostic("got \"%ls\"", text.c_str());
+        }
+        test_line(dismissDialog(hDlg, IDIGNORE), "drmingw %ls error message box ignored", szArgs);
+    }
+
+    // drmingw remains, waiting for the user to close its window
+    HWND hWnd = waitForWindow(pi.dwProcessId, L"DrMingw");
+    test_line(hWnd != NULL, "drmingw window");
+    if (hWnd) {
+        PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_EXIT, 0), 0);
+    }
+
+    checkExit(pi.hProcess, 0, szArgs);
+    CloseHandle(pi.hProcess);
+}
+
+
+static void
+testOptions(const wchar_t *szDrMingw)
+{
+    testMessageBox(szDrMingw, L"", L"Usage: drmingw [OPTIONS]", 0);
+    testMessageBox(szDrMingw, L"-h", L"Usage: drmingw [OPTIONS]", 0);
+    testMessageBox(szDrMingw, L"-V", L"DrMingw ", 0);
+    testMessageBox(szDrMingw, L"-x", L"Invalid option '-x'", 1);
+    testMessageBox(szDrMingw, L"--bogus", L"Invalid option '--bogus'", 1);
+    testMessageBox(szDrMingw, L"-p 1 -p 2", L"`--process-id' (`-p') option redeclared", 1);
+    testMessageBox(szDrMingw, L"-e 1 -e 2", L"`--event' (`-e') option redeclared", 1);
+    testMessageBox(szDrMingw, L"-p test_drmingw_does_not_exist.exe", L"Invalid process", 1);
+    testMessageBox(szDrMingw, L"-i -u", L"conflicting options", 1);
+    testAttachFailure(szDrMingw);
+}
+
+
+// Attach drmingw by name to a uniquely named copy of the child, and check it
+// reports the attach breakpoint.
+static void
+testAttachByName(const wchar_t *szChild, const wchar_t *szDrMingw)
+{
+    // Copy the child alongside the original, so it finds the same DLLs
+    std::wstring copy(szChild);
+    size_t pos = copy.find_last_of(L"\\/");
+    copy.resize(pos == std::wstring::npos ? 0 : pos + 1);
+    wchar_t szName[64];
+    _snwprintf(szName, _countof(szName), L"test_drmingw_child_%lu.exe", GetCurrentProcessId());
+    szName[_countof(szName) - 1] = L'\0';
+    copy += szName;
+    bool ok = CopyFileW(szChild, copy.c_str(), FALSE) != FALSE;
+    test_line(ok, "CopyFileW(\"%ls\")", copy.c_str());
+    if (!ok) {
+        test_diagnostic_last_error();
+        return;
+    }
+
+    PROCESS_INFORMATION piChild;
+    if (spawn(copy.c_str(), L"--wait", &piChild)) {
+        wchar_t szArgs[128];
+        _snwprintf(szArgs, _countof(szArgs), L"-p %ls", szName);
+        szArgs[_countof(szArgs) - 1] = L'\0';
+        PROCESS_INFORMATION pi;
+        if (spawn(szDrMingw, szArgs, &pi)) {
+            HWND hWnd = waitForWindow(pi.dwProcessId, L"DrMingw");
+            test_line(hWnd != NULL, "drmingw window");
+            // The window may be found while still being created, before its
+            // edit control is.
+            HWND hEdit = NULL;
+            if (hWnd) {
+                DWORD dwStart = GetTickCount();
+                while (!(hEdit = GetDlgItem(hWnd, IDC_MESSAGE)) &&
+                       GetTickCount() - dwStart < TIMEOUT_MS) {
+                    Sleep(100);
+                }
+                test_line(hEdit != NULL, "GetDlgItem(IDC_MESSAGE)");
+            }
+            if (hEdit) {
+                std::wstring text = waitForText(hEdit, L"Modules:", 1);
+                fprintf(stdout, "%ls\n", text.c_str());
+                fflush(stdout);
+                std::wstring expected(szName);
+                expected += L" caused a Breakpoint";
+                ok = text.find(expected) != std::wstring::npos;
+                test_line(ok, "breakpoint description");
+            }
+            if (hWnd) {
+                PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_EXIT, 0), 0);
+            }
+            if (WaitForSingleObject(pi.hProcess, TIMEOUT_MS) != WAIT_OBJECT_0) {
+                TerminateProcess(pi.hProcess, EXIT_FAILURE);
+                WaitForSingleObject(pi.hProcess, TIMEOUT_MS);
+            }
+            CloseHandle(pi.hProcess);
+        }
+        TerminateProcess(piChild.hProcess, EXIT_FAILURE);
+        WaitForSingleObject(piChild.hProcess, TIMEOUT_MS);
+        CloseHandle(piChild.hProcess);
+    }
+
+    DeleteFileW(copy.c_str());
+}
+
+
 static void
 usage(void)
 {
-    fprintf(stderr, "usage: test_drmingw.exe [--no-ui] <path/to/test_drmingw_child.exe> "
-                    "<path/to/drmingw.exe>\n");
+    fprintf(stderr, "usage: test_drmingw.exe [--no-ui|--tid] <path/to/test_drmingw_child.exe> "
+                    "<path/to/drmingw.exe>\n"
+                    "       test_drmingw.exe --name <path/to/test_drmingw_child.exe> "
+                    "<path/to/drmingw.exe>\n"
+                    "       test_drmingw.exe --options <path/to/drmingw.exe>\n");
     exit(EXIT_FAILURE);
 }
 
@@ -591,10 +856,27 @@ main(void)
     if (!argv) {
         usage();
     }
+
+    if (argc == 3 && wcscmp(argv[1], L"--options") == 0) {
+        testOptions(argv[2]);
+        test_exit();
+    }
+
+    if (argc == 4 && wcscmp(argv[1], L"--name") == 0) {
+        testAttachByName(argv[2], argv[3]);
+        test_exit();
+    }
+
     bool bUi = true;
+    const wchar_t *szChildArgs = L"";
     int i = 1;
     if (i < argc && wcscmp(argv[i], L"--no-ui") == 0) {
         bUi = false;
+        ++i;
+    } else if (i < argc && wcscmp(argv[i], L"--tid") == 0) {
+        // The child spawns drmingw with `-t`, for it to resume a thread
+        bUi = false;
+        szChildArgs = L"--tid ";
         ++i;
     }
     if (argc - i != 2) {
@@ -603,8 +885,9 @@ main(void)
     const wchar_t *szChild = argv[i];
     const wchar_t *szDrMingw = argv[i + 1];
 
-    wchar_t szCommand[2 * MAX_PATH + 8];
-    _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" \"%ls\"", szChild, szDrMingw);
+    wchar_t szCommand[2 * MAX_PATH + 16];
+    _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" %ls\"%ls\"", szChild, szChildArgs,
+               szDrMingw);
     szCommand[_countof(szCommand) - 1] = L'\0';
 
     STARTUPINFOW si = {};

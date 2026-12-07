@@ -165,17 +165,25 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
     string (JSON TEST_APPS_DRMINGW_CHILD ERROR_VARIABLE TEST_APPS_ERROR
         GET "${TEST_APPS_JSON}" helpers test_drmingw_child)
     if (NOT TEST_APPS_ERROR)
-        set (TEST_NAME "apps/${TEST_APPS_BUILD}/test_drmingw")
-        add_test (
-            NAME ${TEST_NAME}
-            COMMAND test_drmingw --no-ui
-                "${TEST_APPS_DIR}/${TEST_APPS_DRMINGW_CHILD}"
-                $<TARGET_FILE:drmingw>
-            WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
-        )
-        set_tests_properties (${TEST_NAME} PROPERTIES LABELS apps)
-        if (TEST_APPS_CROSS_ARCH AND TEST_APPS_JIT_CROSS_ARCH_XFAIL)
-            set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
-        endif ()
+        # JIT attachment (--no-ui), resuming a thread on attach (--tid), and
+        # attaching by process name (--name)
+        foreach (DRMINGW_MODE no-ui tid name)
+            if (DRMINGW_MODE STREQUAL "no-ui")
+                set (TEST_NAME "apps/${TEST_APPS_BUILD}/test_drmingw")
+            else ()
+                set (TEST_NAME "apps/${TEST_APPS_BUILD}/test_drmingw_${DRMINGW_MODE}")
+            endif ()
+            add_test (
+                NAME ${TEST_NAME}
+                COMMAND test_drmingw --${DRMINGW_MODE}
+                    "${TEST_APPS_DIR}/${TEST_APPS_DRMINGW_CHILD}"
+                    $<TARGET_FILE:drmingw>
+                WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+            )
+            set_tests_properties (${TEST_NAME} PROPERTIES LABELS apps)
+            if (TEST_APPS_CROSS_ARCH AND TEST_APPS_JIT_CROSS_ARCH_XFAIL)
+                set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
+            endif ()
+        endforeach ()
     endif ()
 endforeach ()
