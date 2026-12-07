@@ -22,6 +22,9 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
+
+#include <string>
 
 #include <windows.h>
 
@@ -32,63 +35,126 @@ Foo(void)
 }
 
 
-int
-main(int argc, char **argv)
+// Run addr2line.exe with the given arguments, and capture its output, both
+// stdout and stderr.
+static bool
+run(const char *szArgs, std::string &output, DWORD &dwExitCode)
 {
-    const char *szSymbolName = "Foo";
-    bool ok;
+    output.clear();
+    dwExitCode = (DWORD)-1;
 
-    HMODULE hModule = GetModuleHandleA(NULL);
-    assert(hModule != NULL);
+    char szCommand[1024];
+    _snprintf(szCommand, _countof(szCommand), "addr2line.exe %s", szArgs);
+    szCommand[_countof(szCommand) - 1] = '\0';
 
-    DWORD64 dwSymbolOffset = (DWORD64)(UINT_PTR)&Foo - (DWORD64)(UINT_PTR)hModule;
-
-    wchar_t szCommand[1024];
-    _snwprintf(szCommand, _countof(szCommand), L"addr2line.exe -e %hs -f 0x%llx", argv[0], dwSymbolOffset);
-
-    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
     HANDLE hReadPipe = NULL, hWritePipe = NULL;
-    ok = CreatePipe(&hReadPipe, &hWritePipe, &sa, 0) != FALSE;
-    test_line(ok, "CreatePipe");
-    if (!ok) {
-        test_exit();
+    if (!CreatePipe(&hReadPipe, &hWritePipe, &sa, 0)) {
+        test_line(false, "CreatePipe");
+        return false;
     }
     SetHandleInformation(hReadPipe, HANDLE_FLAG_INHERIT, 0);
 
-    STARTUPINFOW si = {};
+    STARTUPINFOA si = {};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
     si.hStdOutput = hWritePipe;
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    si.hStdError = hWritePipe;
 
     PROCESS_INFORMATION pi = {};
-    ok = CreateProcessW(NULL, szCommand, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi) != FALSE;
-    test_line(ok, "CreateProcessW(\"%ls\")", szCommand);
+    bool ok = CreateProcessA(NULL, szCommand, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi) != FALSE;
     CloseHandle(hWritePipe);
-    if (ok) {
-        char szOutput[4096];
-        DWORD dwTotal = 0;
-        while (dwTotal < sizeof(szOutput) - 1) {
-            DWORD dwRead;
-            if (!ReadFile(hReadPipe, szOutput + dwTotal, DWORD(sizeof(szOutput) - 1 - dwTotal), &dwRead, NULL) ||
-                dwRead == 0) {
-                break;
-            }
-            dwTotal += dwRead;
-        }
-        szOutput[dwTotal] = '\0';
+    if (!ok) {
+        test_line(false, "CreateProcessA(\"%s\")", szCommand);
+        test_diagnostic_last_error();
+        CloseHandle(hReadPipe);
+        return false;
+    }
 
-        fprintf(stdout, "%s", szOutput);
-        bool found = strstr(szOutput, szSymbolName) != NULL;
-
-        test_line(found, "strstr(\"%s\")", szSymbolName);
-
-        WaitForSingleObject(pi.hProcess, INFINITE);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
+    char szBuffer[4096];
+    DWORD dwRead;
+    while (ReadFile(hReadPipe, szBuffer, sizeof szBuffer, &dwRead, NULL) && dwRead) {
+        output.append(szBuffer, dwRead);
     }
     CloseHandle(hReadPipe);
+
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &dwExitCode);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    fprintf(stdout, "%s", output.c_str());
+    fflush(stdout);
+    return true;
+}
+
+
+static void
+check(const char *szArgs, DWORD dwExpectedExitCode, const char *szExpected)
+{
+    std::string output;
+    DWORD dwExitCode;
+    if (!run(szArgs, output, dwExitCode)) {
+        return;
+    }
+
+    // Normalize line endings, and start with one, so that whole lines can be
+    // matched as "\n<line>\n"
+    std::string normalized("\n");
+    for (char c : output) {
+        if (c != '\r') {
+            normalized += c;
+        }
+    }
+
+    test_line(dwExitCode == dwExpectedExitCode, "addr2line %s exit code %lu", szArgs, dwExitCode);
+    test_line(normalized.find(szExpected) != std::string::npos, "addr2line %s outputs \"%s\"",
+              szArgs, szExpected);
+}
+
+
+int
+main(int argc, char **argv)
+{
+    HMODULE hModule = GetModuleHandleA(NULL);
+    assert(hModule != NULL);
+
+    unsigned long long ullOffset = (UINT_PTR)&Foo - (UINT_PTR)hModule;
+
+    char szArgs[1024];
+
+    // Function names, as is, demangled, and pretty printed
+    _snprintf(szArgs, _countof(szArgs), "-e %s -f 0x%llx", argv[0], ullOffset);
+    check(szArgs, EXIT_SUCCESS, "\nFoo\n");
+    // DWARF names aren't mangled, but are still passed through
+    // UnDecorateSymbolName
+    _snprintf(szArgs, _countof(szArgs), "-e %s -f -C 0x%llx", argv[0], ullOffset);
+    check(szArgs, EXIT_SUCCESS, "\nFoo\n");
+    _snprintf(szArgs, _countof(szArgs), "-e %s -f -p 0x%llx", argv[0], ullOffset);
+    check(szArgs, EXIT_SUCCESS, "\nFoo at ");
+
+    // Source lines, with hexadecimal and decimal addresses
+    _snprintf(szArgs, _countof(szArgs), "-e %s 0x%llx", argv[0], ullOffset);
+    check(szArgs, EXIT_SUCCESS, "test_addr2line.cpp:");
+    _snprintf(szArgs, _countof(szArgs), "-e %s %llu", argv[0], ullOffset);
+    check(szArgs, EXIT_SUCCESS, "test_addr2line.cpp:");
+
+    // An address without source line, i.e., the image header
+    _snprintf(szArgs, _countof(szArgs), "-e %s 0", argv[0]);
+    check(szArgs, EXIT_SUCCESS, "??:?");
+
+    // Debugging output, which only native DbgHelp emits, so merely check it
+    // still works
+    _snprintf(szArgs, _countof(szArgs), "-e %s -D 0x%llx", argv[0], ullOffset);
+    check(szArgs, EXIT_SUCCESS, "test_addr2line.cpp:");
+
+    // Errors
+    check("-H", EXIT_SUCCESS, "usage: ");
+    check("-z", EXIT_FAILURE, "error: invalid option `z`");
+    check("0x0", EXIT_FAILURE, "usage: ");
+    check("-e test_addr2line_does_not_exist.exe 0x0", EXIT_FAILURE,
+          "error: failed to load test_addr2line_does_not_exist.exe");
 
     test_exit();
 }

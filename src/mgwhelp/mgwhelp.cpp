@@ -710,11 +710,14 @@ MgwUnDecorateSymbolName(PCSTR DecoratedName,
     wchar_t UnDecoratedNameW[1024];
 
     MultiByteToWideChar(CP_ACP, 0, DecoratedName, -1, DecoratedNameW, _countof(DecoratedNameW));
-    int len = MgwUnDecorateSymbolNameW(DecoratedNameW, UnDecoratedNameW, _countof(UnDecoratedNameW),
-                                       Flags);
-    len = WideCharToMultiByte(CP_ACP, 0, UnDecoratedNameW, len, UnDecoratedName, UndecoratedLength,
-                              nullptr, nullptr);
-    return len;
+    if (!MgwUnDecorateSymbolNameW(DecoratedNameW, UnDecoratedNameW, _countof(UnDecoratedNameW),
+                                  Flags)) {
+        return 0;
+    }
+    // Like UnDecorateSymbolName, don't count the terminating null character
+    int len = WideCharToMultiByte(CP_ACP, 0, UnDecoratedNameW, -1, UnDecoratedName,
+                                  UndecoratedLength, nullptr, nullptr);
+    return len ? len - 1 : 0;
 }
 
 
@@ -891,7 +894,8 @@ MgwUnDecorateSymbolNameW(PCWSTR DecoratedName,
         int len =
             MultiByteToWideChar(CP_UTF8, 0, output_buffer, -1, UnDecoratedName, UndecoratedLength);
         free(output_buffer);
-        return len;
+        // Like UnDecorateSymbolNameW, don't count the terminating null character
+        return len ? len - 1 : 0;
     }
 
     return UnDecorateSymbolNameW(DecoratedName, UnDecoratedName, UndecoratedLength, Flags);
