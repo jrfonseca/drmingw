@@ -65,8 +65,7 @@ class Tester:
     def __init__(self, options):
         self.emulator = [arg for arg in options.emulator.split(';') if arg]
         self.drmingw = os.path.abspath(options.drmingw)
-        # On WSL the emulator merely forwards to Windows.
-        self.wine = bool(self.emulator) and 'WSL_DISTRO_NAME' not in os.environ
+        self.wine = bool(self.emulator)
         # The registry views drmingw writes to: a 32-bit drmingw writes only
         # to the 32-bit view, while a 64-bit one writes to both.
         self.views = ['/reg:32'] if options.bits == 32 else ['/reg:64', '/reg:32']

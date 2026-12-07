@@ -78,10 +78,7 @@ test_apps_list () {
 # Setup WINE
 #
 
-if [[ -v WSL_DISTRO_NAME ]]
-then
-	WINE=/usr/bin/env
-elif [ "$CI_STAGE" = apps ]
+if [ "$CI_STAGE" = apps ]
 then
 	# Not needed to build the test apps
 	WINE=
@@ -97,7 +94,7 @@ BUILD_DIR=${BUILD_DIR:-$PWD/build}
 
 mkdir -p $BUILD_DIR
 
-if [[ ! -v WSL_DISTRO_NAME ]] && [ -n "$WINE" ]
+if [ -n "$WINE" ]
 then
 	$WINE --version
 

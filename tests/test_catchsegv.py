@@ -79,8 +79,7 @@ class Tester:
         self.catchsegvExe = os.path.abspath(options.catchsegv)
         self.app = os.path.abspath(options.app)
         self.dmp = os.path.abspath(options.dmp)
-        # On WSL the emulator merely forwards to Windows.
-        self.wine = bool(self.emulator) and 'WSL_DISTRO_NAME' not in os.environ
+        self.wine = bool(self.emulator)
         self.verbose = options.verbose
         self.testNo = 0
         self.failures = 0
@@ -401,8 +400,7 @@ class Tester:
         So create a window from a process outside catchsegv, which the caller
         must kill once done.
         '''
-        # Not needed natively, nor on WSL, where the emulator merely forwards
-        # to Windows, and killing it would not kill the Windows process.
+        # Not needed natively.
         if not self.wine:
             return None
         cmd = self.emulator + [self.app, 'window']

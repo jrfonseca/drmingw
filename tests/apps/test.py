@@ -129,8 +129,7 @@ def test(catchsegvExe, testExe, testSrc):
 
     emulator = [arg for arg in options.emulator.split(';') if arg]
     cmd = emulator + cmd
-    # On WSL the emulator merely forwards to Windows.
-    if emulator and options.verbose and 'WSL_DISTRO_NAME' not in os.environ:
+    if emulator and options.verbose:
         os.environ.setdefault('WINEDEBUG', '-all,+debugstr')
 
     writeStdout('# ' + ' '.join(cmd) + '\n')
