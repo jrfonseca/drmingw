@@ -168,6 +168,38 @@ checkExport(HANDLE hProcess,
 }
 
 
+// The mangled name of test_mgwhelp_ns::export_c(int), from
+// test_mgwhelp_export_cxx.cpp
+#define MANGLED_EXPORT_C "_ZN15test_mgwhelp_ns8export_cEi"
+
+
+static void
+checkUnDecorate(const char *szDecoratedName, DWORD Flags, const char *szExpected)
+{
+    char szName[256];
+    memset(szName, 'x', sizeof szName);
+    DWORD dwRet = UnDecorateSymbolName(szDecoratedName, szName, sizeof szName, Flags);
+    bool ok = dwRet == strlen(szExpected) && strcmp(szName, szExpected) == 0;
+    test_line(ok, "UnDecorateSymbolName(\"%s\", 0x%lx)", szDecoratedName, Flags);
+    if (!ok) {
+        test_diagnostic("\"%.*s\" (%lu) != \"%s\"", (int)sizeof szName, szName, dwRet,
+                        szExpected);
+    }
+
+    wchar_t szDecoratedNameW[256];
+    MultiByteToWideChar(CP_ACP, 0, szDecoratedName, -1, szDecoratedNameW, _countof(szDecoratedNameW));
+    wchar_t szNameW[256];
+    dwRet = UnDecorateSymbolNameW(szDecoratedNameW, szNameW, _countof(szNameW), Flags);
+    char szNameA[256] = "";
+    WideCharToMultiByte(CP_ACP, 0, szNameW, -1, szNameA, sizeof szNameA, NULL, NULL);
+    ok = dwRet == strlen(szExpected) && strcmp(szNameA, szExpected) == 0;
+    test_line(ok, "UnDecorateSymbolNameW(\"%s\", 0x%lx)", szDecoratedName, Flags);
+    if (!ok) {
+        test_diagnostic("\"%s\" (%lu) != \"%s\"", szNameA, dwRet, szExpected);
+    }
+}
+
+
 // Load a module through the ANSI entry point.
 static void
 loadModule(HANDLE hProcess, HMODULE hModule)
@@ -280,8 +312,19 @@ main(int argc, char **argv)
             if (pExport) {
                 checkSym(hProcess, pExport + 1, "test_mgwhelp_export_b", 1);
             }
+
+            // A C++ export, whose name gets demangled
+            pExport = (PBYTE)GetProcAddress(hExportDll, MANGLED_EXPORT_C);
+            test_line(pExport != NULL, "GetProcAddress(\"" MANGLED_EXPORT_C "\")");
+            if (pExport) {
+                checkSym(hProcess, pExport + 1, "test_mgwhelp_ns::export_c", 1);
+            }
             FreeLibrary(hExportDll);
         }
+
+        checkUnDecorate(MANGLED_EXPORT_C, UNDNAME_COMPLETE, "test_mgwhelp_ns::export_c(int)");
+        checkUnDecorate(MANGLED_EXPORT_C, UNDNAME_NAME_ONLY, "test_mgwhelp_ns::export_c");
+        checkUnDecorate(MANGLED_EXPORT_C, UNDNAME_NO_ARGUMENTS, "test_mgwhelp_ns::export_c");
 
         ok = SymCleanup(hProcess);
         test_line(ok, "SymCleanup()");

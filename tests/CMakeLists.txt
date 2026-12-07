@@ -41,7 +41,7 @@ target_link_libraries (test_mgwhelp
 add_dependencies (check test_mgwhelp)
 
 # A DLL without symbols, which test_mgwhelp loads at runtime
-add_library (test_mgwhelp_export MODULE test_mgwhelp_export.c)
+add_library (test_mgwhelp_export MODULE test_mgwhelp_export.c test_mgwhelp_export_cxx.cpp)
 set_target_properties (test_mgwhelp_export PROPERTIES
     PREFIX ""
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
