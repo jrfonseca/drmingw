@@ -70,42 +70,6 @@ static DWORD64 WINAPI
 GetModuleBase(HANDLE hProcess, DWORD64 dwAddress);
 
 
-/* We must use a memory map of the file, not read memory directly, as the
- * value of ImageBase in memory changes.
- */
-static DWORD64
-PEGetImageBase(PBYTE lpFileBase)
-{
-    PIMAGE_DOS_HEADER pDosHeader;
-    PIMAGE_NT_HEADERS pNtHeaders;
-    PIMAGE_OPTIONAL_HEADER pOptionalHeader;
-    PIMAGE_OPTIONAL_HEADER32 pOptionalHeader32;
-    PIMAGE_OPTIONAL_HEADER64 pOptionalHeader64;
-    DWORD64 ImageBase = 0;
-
-    pDosHeader = (PIMAGE_DOS_HEADER)lpFileBase;
-
-    pNtHeaders = (PIMAGE_NT_HEADERS)(lpFileBase + pDosHeader->e_lfanew);
-
-    pOptionalHeader = &pNtHeaders->OptionalHeader;
-    pOptionalHeader32 = (PIMAGE_OPTIONAL_HEADER32)pOptionalHeader;
-    pOptionalHeader64 = (PIMAGE_OPTIONAL_HEADER64)pOptionalHeader;
-
-    switch (pOptionalHeader->Magic) {
-    case IMAGE_NT_OPTIONAL_HDR32_MAGIC:
-        ImageBase = pOptionalHeader32->ImageBase;
-        break;
-    case IMAGE_NT_OPTIONAL_HDR64_MAGIC:
-        ImageBase = pOptionalHeader64->ImageBase;
-        break;
-    default:
-        assert(0);
-    }
-
-    return ImageBase;
-}
-
-
 /*
  * Search for the symbol on PE's symbol table.
  *
@@ -453,7 +417,7 @@ mgwhelp_module_destroy(struct mgwhelp_module *module)
     if (module->dwarf.dbg) {
         Dwarf_Error error = 0;
         dwstFreeCUs(module->dwarf.dbg, module->dwarf.cuArr, module->dwarf.cuQty);
-        mgwhelp_dwarf_pe_finish(module->dwarf.dbg, &error);
+        dwarf_pe_finish(module->dwarf.dbg, &error);
     }
 
     UnmapViewOfFile(module->lpFileBase);

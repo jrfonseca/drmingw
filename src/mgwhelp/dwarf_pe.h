@@ -39,7 +39,31 @@ mgwhelp_dwarf_pe_init(HANDLE hFile,
                       Dwarf_Error *error);
 
 int
-mgwhelp_dwarf_pe_finish(Dwarf_Debug dbg, Dwarf_Error *error);
+dwarf_pe_finish(Dwarf_Debug dbg, Dwarf_Error *error);
+
+DWORD64
+PEGetImageBase(PBYTE lpFileBase);
+
+
+/*
+ * The interface that dwarfstack's src/dwst-file.c expects from its own copy of
+ * this file (mgwhelp/dwarf_pe.c), which we don't build.  This header is found
+ * in its place.
+ */
+
+int
+dwarf_pe_init(const wchar_t *image,
+              Dwarf_Addr *imagebase,
+              Dwarf_Handler errhand,
+              Dwarf_Ptr errarg,
+              Dwarf_Debug *ret_dbg,
+              Dwarf_Error *error);
+
+wchar_t *
+dwst_ansi2wide(const char *str);
+
+char *
+dwst_wide2ansi(const wchar_t *str);
 
 
 #ifdef __cplusplus

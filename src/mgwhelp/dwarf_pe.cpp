@@ -326,7 +326,7 @@ no_internals:
 
 
 int
-mgwhelp_dwarf_pe_finish(Dwarf_Debug dbg, Dwarf_Error *error)
+dwarf_pe_finish(Dwarf_Debug dbg, Dwarf_Error *error)
 {
     Dwarf_Obj_Access_Interface_a *intfc = dbg->de_obj_file;
     pe_access_object_t *pe_obj = (pe_access_object_t *)intfc->ai_object;
@@ -334,6 +334,139 @@ mgwhelp_dwarf_pe_finish(Dwarf_Debug dbg, Dwarf_Error *error)
     UnmapViewOfFile(pe_obj->lpFileBase);
     CloseHandle(pe_obj->hFileMapping);
     free(pe_obj);
-    *error = nullptr;
+    if (error) {
+        *error = nullptr;
+    }
     return dwarf_object_finish(dbg);
+}
+
+
+/* We must use a memory map of the file, not read memory directly, as the
+ * value of ImageBase in memory changes.
+ */
+DWORD64
+PEGetImageBase(PBYTE lpFileBase)
+{
+    PIMAGE_DOS_HEADER pDosHeader;
+    PIMAGE_NT_HEADERS pNtHeaders;
+    PIMAGE_OPTIONAL_HEADER pOptionalHeader;
+    PIMAGE_OPTIONAL_HEADER32 pOptionalHeader32;
+    PIMAGE_OPTIONAL_HEADER64 pOptionalHeader64;
+    DWORD64 ImageBase = 0;
+
+    pDosHeader = (PIMAGE_DOS_HEADER)lpFileBase;
+
+    pNtHeaders = (PIMAGE_NT_HEADERS)(lpFileBase + pDosHeader->e_lfanew);
+
+    pOptionalHeader = &pNtHeaders->OptionalHeader;
+    pOptionalHeader32 = (PIMAGE_OPTIONAL_HEADER32)pOptionalHeader;
+    pOptionalHeader64 = (PIMAGE_OPTIONAL_HEADER64)pOptionalHeader;
+
+    switch (pOptionalHeader->Magic) {
+    case IMAGE_NT_OPTIONAL_HDR32_MAGIC:
+        ImageBase = pOptionalHeader32->ImageBase;
+        break;
+    case IMAGE_NT_OPTIONAL_HDR64_MAGIC:
+        ImageBase = pOptionalHeader64->ImageBase;
+        break;
+    default:
+        assert(0);
+    }
+
+    return ImageBase;
+}
+
+
+/*
+ * The interface that dwarfstack's src/dwst-file.c expects from its own copy of
+ * this file (mgwhelp/dwarf_pe.c), which we don't build.
+ */
+
+int
+dwarf_pe_init(const wchar_t *image,
+              Dwarf_Addr *imagebase,
+              Dwarf_Handler errhand,
+              Dwarf_Ptr errarg,
+              Dwarf_Debug *ret_dbg,
+              Dwarf_Error *error)
+{
+    if (imagebase) {
+        *imagebase = 0;
+    }
+
+    HANDLE hFile = CreateFileW(image, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL, 0);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        OutputDebug("MGWHELP: %ls - file not found\n", image);
+        return DW_DLV_ERROR;
+    }
+
+    // The file mapping keeps the file open.
+    int res = mgwhelp_dwarf_pe_init(hFile, image, errhand, errarg, ret_dbg, error);
+    CloseHandle(hFile);
+
+    if (res == DW_DLV_OK && imagebase) {
+        auto pe_obj = (pe_access_object_t *)(*ret_dbg)->de_obj_file->ai_object;
+        *imagebase = PEGetImageBase(pe_obj->lpFileBase);
+    }
+
+    return res;
+}
+
+
+// Both return a string the caller must free with free(), or NULL.
+
+static wchar_t *
+multiByteToWide(UINT CodePage, const char *str)
+{
+    if (!str) {
+        return nullptr;
+    }
+    int len = MultiByteToWideChar(CodePage, 0, str, -1, nullptr, 0);
+    if (len <= 0) {
+        return nullptr;
+    }
+    auto strW = (wchar_t *)malloc(len * sizeof(wchar_t));
+    if (!strW) {
+        return nullptr;
+    }
+    if (!MultiByteToWideChar(CodePage, 0, str, -1, strW, len)) {
+        strW[0] = 0;
+    }
+    return strW;
+}
+
+static char *
+wideToMultiByte(UINT CodePage, const wchar_t *strW)
+{
+    if (!strW) {
+        return nullptr;
+    }
+    int len = WideCharToMultiByte(CodePage, 0, strW, -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 0) {
+        return nullptr;
+    }
+    auto str = (char *)malloc(len);
+    if (!str) {
+        return nullptr;
+    }
+    if (!WideCharToMultiByte(CodePage, 0, strW, -1, str, len, nullptr, nullptr)) {
+        str[0] = 0;
+    }
+    return str;
+}
+
+// dwarfstack uses these on the file names in the DWARF line tables.
+// XXX: Some toolchains store those in UTF-8, not in the ANSI code page.
+
+wchar_t *
+dwst_ansi2wide(const char *str)
+{
+    return multiByteToWide(CP_ACP, str);
+}
+
+char *
+dwst_wide2ansi(const wchar_t *str)
+{
+    return wideToMultiByte(CP_ACP, str);
 }

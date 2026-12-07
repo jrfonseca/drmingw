@@ -3,13 +3,13 @@ if (ENABLE_COVERAGE)
     add_link_options (--coverage)
 endif ()
 
-add_library (dwarfstack
-    dwarfstack/src/dwst-exception-dialog.c
-    dwarfstack/src/dwst-exception.c
+# Only build what mgwhelp uses, i.e., dwstReadCUs, dwstFreeCUs and
+# dwstOfDwarfDebugW.  dwarfstack/mgwhelp/dwarf_pe.c is a fork of
+# src/mgwhelp/dwarf_pe.cpp, which provides what dwst-file.c needs from it, so it
+# is not built either; to that end src/mgwhelp is on the include path, so
+# dwst-file.c's #include "dwarf_pe.h" finds mgwhelp's header instead.
+add_library (dwarfstack OBJECT
     dwarfstack/src/dwst-file.c
-    dwarfstack/src/dwst-location.c
-    dwarfstack/src/dwst-process.c
-    dwarfstack/mgwhelp/dwarf_pe.c
 )
 
 target_compile_definitions (dwarfstack PRIVATE
@@ -18,21 +18,17 @@ target_compile_definitions (dwarfstack PRIVATE
 )
 
 target_compile_definitions (dwarfstack
-    PRIVATE
-        "UNUSEDARG=__attribute__((unused))"
     PUBLIC
         DWST_STATIC
 )
 
 target_link_libraries (dwarfstack PRIVATE
     dwarf
-    dbghelp
-    gdi32
 )
 
 target_include_directories (dwarfstack
     PRIVATE
-        dwarfstack/mgwhelp
+        ${PROJECT_SOURCE_DIR}/src/mgwhelp
     PUBLIC
         dwarfstack/include
 )
