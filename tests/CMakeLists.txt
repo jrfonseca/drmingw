@@ -2,6 +2,31 @@ force_debug ()
 
 
 #
+# test_common
+#
+
+add_executable (test_common
+    test_common.cpp
+)
+target_include_directories (test_common PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/common
+)
+target_link_libraries (test_common
+    common
+    mgwhelp_implib
+)
+# The common library is instrumented for coverage, so must link its runtime
+if (ENABLE_COVERAGE)
+    target_link_options (test_common PRIVATE --coverage)
+endif ()
+add_dependencies (check test_common)
+add_test (
+    NAME test_common
+    COMMAND test_common
+)
+
+
+#
 # test_mgwhelp
 #
 

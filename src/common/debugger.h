@@ -58,3 +58,13 @@ DebuggerIsBusy(void);
 // writing minidumps
 EXTERN_C DWORD
 DebuggerBusyTime(void);
+
+
+/*
+ * Internals, exposed for testing
+ */
+
+// Get the path of a file from a mapping of it, which is the fallback for when
+// GetFinalPathNameByHandle fails.
+EXTERN_C BOOL
+GetFileNameFromMapping(HANDLE hFile, LPWSTR lpszFilePath, DWORD cchFilePath);

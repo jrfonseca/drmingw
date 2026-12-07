@@ -177,20 +177,9 @@ symCallback(HANDLE hProcess, ULONG ActionCode, ULONG64 CallbackData, ULONG64 Use
 
 
 // https://msdn.microsoft.com/en-us/library/aa366789.aspx
-static BOOL
-GetFileNameFromHandle(HANDLE hFile, LPWSTR lpszFilePath, DWORD cchFilePath)
+BOOL
+GetFileNameFromMapping(HANDLE hFile, LPWSTR lpszFilePath, DWORD cchFilePath)
 {
-    // FILE_NAME_NORMALIZED (the default) can fail on SMB files with
-    // ERROR_ACCESS_DENIED.  Use FILE_NAME_OPENED instead.
-    DWORD dwRet = GetFinalPathNameByHandleW(hFile, lpszFilePath, cchFilePath, FILE_NAME_OPENED);
-    if (dwRet == 0) {
-        OutputDebug("GetFinalPathNameByHandle failed with 0x%08lx\n", GetLastError());
-        // fallback to MapViewOfFile
-        // https://github.com/jrfonseca/drmingw/issues/65
-    } else {
-        return dwRet < cchFilePath;
-    }
-
     DWORD dwFileSizeHi = 0;
     DWORD dwFileSizeLo = GetFileSize(hFile, &dwFileSizeHi);
     if (dwFileSizeLo == 0 && dwFileSizeHi == 0) {
@@ -204,9 +193,18 @@ GetFileNameFromHandle(HANDLE hFile, LPWSTR lpszFilePath, DWORD cchFilePath)
         LPVOID pMem = MapViewOfFile(hFileMap, FILE_MAP_READ, 0, 0, 1);
         if (pMem) {
             if (GetMappedFileNameW(GetCurrentProcess(), pMem, lpszFilePath, cchFilePath)) {
+                // Wine returns NT paths to DOS devices (e.g., `\??\C:\...`)
+                // rather than device names, so merely turn these into their
+                // Win32 equivalent (`\\?\C:\...`.)
+                if (wcsncmp(lpszFilePath, L"\\??\\", 4) == 0) {
+                    lpszFilePath[1] = L'\\';
+                    bSuccess = TRUE;
+                }
+
                 // Translate path with device name to drive letters.
                 wchar_t szDriveStrings[512] = L"";
-                if (GetLogicalDriveStringsW(_countof(szDriveStrings) - 1, szDriveStrings)) {
+                if (!bSuccess &&
+                    GetLogicalDriveStringsW(_countof(szDriveStrings) - 1, szDriveStrings)) {
                     wchar_t szDrive[3] = L" :";
                     BOOL bFound = FALSE;
                     wchar_t *p = szDriveStrings;
@@ -247,6 +245,24 @@ GetFileNameFromHandle(HANDLE hFile, LPWSTR lpszFilePath, DWORD cchFilePath)
     }
 
     return bSuccess;
+}
+
+
+static BOOL
+GetFileNameFromHandle(HANDLE hFile, LPWSTR lpszFilePath, DWORD cchFilePath)
+{
+    // FILE_NAME_NORMALIZED (the default) can fail on SMB files with
+    // ERROR_ACCESS_DENIED.  Use FILE_NAME_OPENED instead.
+    DWORD dwRet = GetFinalPathNameByHandleW(hFile, lpszFilePath, cchFilePath, FILE_NAME_OPENED);
+    if (dwRet == 0) {
+        OutputDebug("GetFinalPathNameByHandle failed with 0x%08lx\n", GetLastError());
+        // fallback to MapViewOfFile
+        // https://github.com/jrfonseca/drmingw/issues/65
+    } else {
+        return dwRet < cchFilePath;
+    }
+
+    return GetFileNameFromMapping(hFile, lpszFilePath, cchFilePath);
 }
 
 
