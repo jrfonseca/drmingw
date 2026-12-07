@@ -58,11 +58,16 @@ if (TEST_APPS_WINE_VERSION AND
     set (TEST_APPS_JIT_CROSS_ARCH_XFAIL TRUE)
 endif ()
 
-# These need a real Windows console.
+# Wine turns CTRL_BREAK_EVENT into a SIGQUIT to one thread of every process on
+# the console, instead of calling their console control handlers.  But Wine
+# also uses SIGQUIT internally to abort threads, so this kills catchsegv's main
+# (debug loop) thread outright, while its timer queue threads keep the process
+# alive, so catchsegv hangs.  (Without a console, as under ctest, the app merely
+# skips itself.)
 if (CMAKE_HOST_WIN32)
     set (TEST_APPS_DISABLED)
 else ()
-    set (TEST_APPS_DISABLED ctrl_break ctrl_c)
+    set (TEST_APPS_DISABLED ctrl_break)
 endif ()
 
 if (TEST_APPS AND CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
