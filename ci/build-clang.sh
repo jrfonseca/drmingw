@@ -29,13 +29,27 @@ export PATH="$PWD/downloads/llvm-mingw/bin:$PATH"
 # Build
 #
 
-targets="x86_64-w64-mingw32-clang i686-w64-mingw32-clang"
+all_targets="x86_64-w64-mingw32-clang i686-w64-mingw32-clang"
 if [ "$COVERAGE" -eq 0 ]
 then
 	# llvm-mingw ships no libclang_rt.profile for aarch64, and there is no
 	# emulator to gather coverage data with anyway
-	targets="$targets aarch64-w64-mingw32-clang"
+	all_targets="$all_targets aarch64-w64-mingw32-clang"
 fi
+
+# Set TARGETS to build only some of them
+targets=${TARGETS:-$all_targets}
+for target in $targets
+do
+	case " $all_targets " in
+	*" $target "*)
+		;;
+	*)
+		echo "error: unknown or unsupported target '$target'" 1>&2
+		exit 1
+		;;
+	esac
+done
 
 #
 # Build the test apps, which the main builds' tests run
@@ -43,7 +57,7 @@ fi
 
 if [ "$CI_STAGE" != main ]
 then
-	for target in $targets
+	for target in $all_targets
 	do
 		apps=$BUILD_DIR/apps/clang-$(compiler_major $target)-${target%%-*}-linux
 		cmake_ -B $apps -S tests/apps -G Ninja --toolchain $PWD/ci/toolchain/$target.cmake -DCMAKE_BUILD_TYPE=Debug
@@ -81,10 +95,9 @@ do
 	coverage_reset $BUILD_DIR/$target
 	# Tests that create windows need a display
 	xwfb_run cmake --build $BUILD_DIR/$target --target all --target check --target package || status=1
-done
 
-coverage_report $BUILD_DIR/x86_64-w64-mingw32-clang "llvm-cov gcov"
-coverage_report $BUILD_DIR/i686-w64-mingw32-clang "llvm-cov gcov"
+	coverage_report $BUILD_DIR/$target "llvm-cov gcov"
+done
 
 if [ "$status" -ne "0" ]
 then

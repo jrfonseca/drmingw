@@ -49,19 +49,33 @@ test_apps=$(test_apps_list $BUILD_DIR/apps)
 # Build
 #
 
-cmake_mingw64 -B $BUILD_DIR/mingw64 -S . -G Ninja -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps"
-cmake_mingw32 -B $BUILD_DIR/mingw32 -S . -G Ninja -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps"
-cmake --build $BUILD_DIR/mingw64 --target all
-cmake --build $BUILD_DIR/mingw32 --target all
-coverage_reset $BUILD_DIR/mingw64
-coverage_reset $BUILD_DIR/mingw32
+# Set TARGETS to build only some of them
+targets=${TARGETS:-mingw64 mingw32}
 
 status=0
-xwfb_run cmake --build $BUILD_DIR/mingw64 --target check || status=1
-xwfb_run cmake --build $BUILD_DIR/mingw32 --target check || status=1
+for target in $targets
+do
+	case $target in
+	mingw64)
+		triplet=x86_64-w64-mingw32
+		;;
+	mingw32)
+		triplet=i686-w64-mingw32
+		;;
+	*)
+		echo "error: unknown target '$target'" 1>&2
+		exit 1
+		;;
+	esac
 
-coverage_report $BUILD_DIR/mingw64 x86_64-w64-mingw32-gcov-win32
-coverage_report $BUILD_DIR/mingw32 i686-w64-mingw32-gcov-win32
+	cmake_$target -B $BUILD_DIR/$target -S . -G Ninja -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps"
+	cmake --build $BUILD_DIR/$target --target all
+	coverage_reset $BUILD_DIR/$target
+
+	xwfb_run cmake --build $BUILD_DIR/$target --target check || status=1
+
+	coverage_report $BUILD_DIR/$target $triplet-gcov-win32
+done
 
 if [ "$status" -ne "0" ]
 then
