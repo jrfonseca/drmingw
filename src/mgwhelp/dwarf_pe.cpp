@@ -77,6 +77,9 @@ pe_get_section_info(void *obj,
             return_section->as_name = &pe_obj->pStringTable[atoi(&return_section->as_name[1])];
         }
     }
+    return_section->as_type = 0;
+    return_section->as_flags = 0;
+    return_section->as_offset = 0;
     return_section->as_link = 0;
     return_section->as_info = 0;
     return_section->as_addralign = 0;
