@@ -62,7 +62,7 @@ endif ()
 if (CMAKE_HOST_WIN32)
     set (TEST_APPS_DISABLED)
 else ()
-    set (TEST_APPS_DISABLED ctrl_break ctrl_c unicode)
+    set (TEST_APPS_DISABLED ctrl_break ctrl_c)
 endif ()
 
 if (TEST_APPS AND CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
