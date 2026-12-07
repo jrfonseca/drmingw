@@ -26,20 +26,58 @@
  **************************************************************************/
 
 /*
- * Crash, and check that catchsegv -v reports the debug events.
+ * Generate the debug events catchsegv -v reports, i.e., thread creation and
+ * exit, DLL loading and unloading, debug strings, and RIP events, then crash.
  */
+
+#include <windows.h>
+
+#ifndef DBG_RIPEXCEPTION
+#define DBG_RIPEXCEPTION 0x40010007
+#endif
+
+static DWORD WINAPI
+threadProc(LPVOID lpParameter)
+{
+    (void)lpParameter;
+    return 0;
+}
 
 int
 main(int argc, char *argv[])
 {
+    HANDLE hThread = CreateThread(NULL, 0, threadProc, NULL, 0, NULL);
+    WaitForSingleObject(hThread, INFINITE);
+    CloseHandle(hThread);
+
+    // A DLL nothing else loads, so that it gets unloaded too
+    HMODULE hModule = LoadLibraryA("msimg32.dll");
+    FreeLibrary(hModule);
+
+    OutputDebugStringA("debug_events: OutputDebugString\n");
+
+    // ntdll turns DBG_RIPEXCEPTION exceptions into RIP events for the
+    // debugger, much like it turns DBG_PRINTEXCEPTION_C ones into debug
+    // strings.  Without a debugger, they'd be unhandled.
+    if (IsDebuggerPresent()) {
+        ULONG_PTR Arguments[2] = {ERROR_INVALID_HANDLE, SLE_WARNING};
+        RaiseException(DBG_RIPEXCEPTION, 0, 2, Arguments);
+    }
+
     *((volatile int *)0) = 0;
     return 0;
 }
 
 // CATCHSEGV_OPTIONS: -v
 // CHECK_STDERR: /^CREATE_PROCESS PID=\d+ TID=\d+ /
-// CHECK_STDERR: /^LOAD_DLL PID=\d+ TID=\d+ /
+// CHECK_STDERR: /^CREATE_THREAD PID=\d+ TID=\d+$/
+// CHECK_STDERR: /^EXIT_THREAD PID=\d+ TID=\d+ dwExitCode=0x0$/
+// CHECK_STDERR: /(?i)^LOAD_DLL PID=\d+ TID=\d+ .*\bmsimg32\.dll$/
+// CHECK_STDERR: /^UNLOAD_DLL PID=\d+ TID=\d+ /
+// CHECK_STDERR: /^OUTPUT_DEBUG_STRING PID=\d+ TID=\d+$/
+// CHECK_STDERR: /^debug_events: OutputDebugString$/
+// CHECK_STDERR: /^RIP PID=\d+ TID=\d+ dwError=0x6 dwType=3$/
 // CHECK_STDERR: /^EXCEPTION PID=\d+ TID=\d+ ExceptionCode=0xc0000005 dwFirstChance=0$/
 // CHECK_STDERR: /^EXIT_PROCESS PID=\d+ TID=\d+ /
-// CHECK_STDERR: /  debug_events\.exe\!main\+0x[0-9a-f]+  \[.*\bdebug_events\.c:35\]/
+// CHECK_STDERR: /  debug_events\.exe\!main\+0x[0-9a-f]+  \[.*\bdebug_events\.c:67\]/
 // CHECK_EXIT_CODE: 0xc0000005

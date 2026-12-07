@@ -1029,7 +1029,9 @@ DebugMainLoop(void)
 
         case RIP_EVENT:
             if (debugOptions.verbose_flag) {
-                lprintf(L"RIP PID=%lu TID=%lu\n", DebugEvent.dwProcessId, DebugEvent.dwThreadId);
+                lprintf(L"RIP PID=%lu TID=%lu dwError=0x%lx dwType=%lu\n", DebugEvent.dwProcessId,
+                        DebugEvent.dwThreadId, DebugEvent.u.RipInfo.dwError,
+                        DebugEvent.u.RipInfo.dwType);
             }
             break;
 
