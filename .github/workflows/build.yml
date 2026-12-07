@@ -130,7 +130,7 @@ jobs:
         pattern: apps-*
         merge-multiple: true
         path: build/apps
-    - run: CI_STAGE=main ci/build.sh
+    - run: CI_STAGE=main TARGETS="mingw64 mingw32" ci/build.sh
 
   apps-cross-clang:
     runs-on: ubuntu-26.04
@@ -181,7 +181,7 @@ jobs:
         pattern: apps-*
         merge-multiple: true
         path: build/apps
-    - run: CI_STAGE=main ci/build-clang.sh
+    - run: CI_STAGE=main TARGETS="x86_64-w64-mingw32-clang i686-w64-mingw32-clang aarch64-w64-mingw32-clang" ci/build-clang.sh
     - name: Upload artifact
       if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
       uses: actions/upload-artifact@v7

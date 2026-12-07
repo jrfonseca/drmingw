@@ -37,8 +37,10 @@ then
 	all_targets="$all_targets aarch64-w64-mingw32-clang"
 fi
 
-# Set TARGETS to build only some of them
-targets=${TARGETS:-$all_targets}
+# Set TARGETS to the targets in $all_targets to build and test the debugger
+# for.  Only the x86_64 one is by default, which is quicker, and still runs
+# both the i686 and the x86_64 apps.
+targets=${TARGETS:-x86_64-w64-mingw32-clang}
 for target in $targets
 do
 	case " $all_targets " in

@@ -49,8 +49,10 @@ test_apps=$(test_apps_list $BUILD_DIR/apps)
 # Build
 #
 
-# Set TARGETS to build only some of them
-targets=${TARGETS:-mingw64 mingw32}
+# Set TARGETS="mingw64 mingw32" to also build and test the 32-bit debugger.
+# Only the 64-bit one is by default, which is quicker, and still runs both the
+# 32-bit and the 64-bit apps.
+targets=${TARGETS:-mingw64}
 
 status=0
 for target in $targets
