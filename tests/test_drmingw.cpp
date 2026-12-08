@@ -44,6 +44,12 @@
  *
  * checks the message boxes drmingw shows for help, version, and command line
  * errors, and when it fails to attach.
+ *
+ *   test_drmingw.exe --aedebug <path/to/test_drmingw_child.exe>
+ *
+ * has the child merely crash, for the system to launch drmingw, which must
+ * already be registered as the AeDebug debugger (see test_drmingw_install.py),
+ * and checks the stack trace drmingw shows.
  */
 
 
@@ -81,6 +87,8 @@
  * Driver
  */
 
+// Find a process by executable name, whose parent is the given process, or any
+// parent if zero.
 static DWORD
 findChildProcess(DWORD dwParentProcessId, const wchar_t *szExeFile)
 {
@@ -91,7 +99,7 @@ findChildProcess(DWORD dwParentProcessId, const wchar_t *szExeFile)
         pe32.dwSize = sizeof pe32;
         if (Process32FirstW(hSnapshot, &pe32)) {
             do {
-                if (pe32.th32ParentProcessID == dwParentProcessId &&
+                if ((!dwParentProcessId || pe32.th32ParentProcessID == dwParentProcessId) &&
                     _wcsicmp(pe32.szExeFile, szExeFile) == 0) {
                     dwProcessId = pe32.th32ProcessID;
                     break;
@@ -522,8 +530,10 @@ dismissDialog(HWND hDlg, int nId, unsigned *pAttempts = NULL)
 }
 
 
+// Check drmingw's window shows the given number of dumps of the child's
+// exception.
 static void
-testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess, bool bUi)
+testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess, bool bUi, size_t nExceptions)
 {
     bool ok;
 
@@ -543,16 +553,15 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess, bool bUi)
         return;
     }
 
-    // drmingw dumps both the first and the second chance exceptions
     static const wchar_t szException[] = L"test_drmingw_child.exe caused an Access Violation";
-    std::wstring text = waitForText(hEdit, L"Modules:", 2);
+    std::wstring text = waitForText(hEdit, L"Modules:", nExceptions);
     fprintf(stdout, "%ls\n", text.c_str());
     fflush(stdout);
 
-    ok = countOccurrences(text, szException) == 2;
+    ok = countOccurrences(text, szException) == nExceptions;
     test_line(ok, "exception description");
 
-    ok = countOccurrences(text, L"test_drmingw_child.exe!FaultingFunction") == 2;
+    ok = countOccurrences(text, L"test_drmingw_child.exe!FaultingFunction") == nExceptions;
     test_line(ok, "faulting function in stack trace");
 
     ok = text.find(L"test_drmingw_child.cpp") != std::wstring::npos;
@@ -841,7 +850,8 @@ usage(void)
                     "<path/to/drmingw.exe>\n"
                     "       test_drmingw.exe --name <path/to/test_drmingw_child.exe> "
                     "<path/to/drmingw.exe>\n"
-                    "       test_drmingw.exe --options <path/to/drmingw.exe>\n");
+                    "       test_drmingw.exe --options <path/to/drmingw.exe>\n"
+                    "       test_drmingw.exe --aedebug <path/to/test_drmingw_child.exe>\n");
     exit(EXIT_FAILURE);
 }
 
@@ -868,6 +878,7 @@ main(void)
     }
 
     bool bUi = true;
+    bool bAeDebug = false;
     const wchar_t *szChildArgs = L"";
     int i = 1;
     if (i < argc && wcscmp(argv[i], L"--no-ui") == 0) {
@@ -878,16 +889,24 @@ main(void)
         bUi = false;
         szChildArgs = L"--tid ";
         ++i;
+    } else if (i < argc && wcscmp(argv[i], L"--aedebug") == 0) {
+        // The system spawns drmingw
+        bUi = false;
+        bAeDebug = true;
+        ++i;
     }
-    if (argc - i != 2) {
+    if (argc - i != (bAeDebug ? 1 : 2)) {
         usage();
     }
     const wchar_t *szChild = argv[i];
-    const wchar_t *szDrMingw = argv[i + 1];
 
     wchar_t szCommand[2 * MAX_PATH + 16];
-    _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" %ls\"%ls\"", szChild, szChildArgs,
-               szDrMingw);
+    if (bAeDebug) {
+        _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" --crash", szChild);
+    } else {
+        _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" %ls\"%ls\"", szChild, szChildArgs,
+                   argv[i + 1]);
+    }
     szCommand[_countof(szCommand) - 1] = L'\0';
 
     STARTUPINFOW si = {};
@@ -912,8 +931,9 @@ main(void)
     test_line(dwExitCode == EXCEPTION_ACCESS_VIOLATION, "child exit code 0x%lx", dwExitCode);
     CloseHandle(pi.hProcess);
 
-    // drmingw outlives the child, waiting for the user to close its window
-    DWORD dwDrMingwProcessId = findChildProcess(pi.dwProcessId, L"drmingw.exe");
+    // drmingw outlives the child, waiting for the user to close its window.
+    // The system may launch it from another process (e.g., WerFault.exe.)
+    DWORD dwDrMingwProcessId = findChildProcess(bAeDebug ? 0 : pi.dwProcessId, L"drmingw.exe");
     test_line(dwDrMingwProcessId != 0, "drmingw process");
     if (dwDrMingwProcessId) {
         HANDLE hDrMingwProcess =
@@ -922,7 +942,11 @@ main(void)
                         FALSE, dwDrMingwProcessId);
         test_line(hDrMingwProcess != NULL, "OpenProcess(drmingw)");
         if (hDrMingwProcess) {
-            testWindow(dwDrMingwProcessId, hDrMingwProcess, bUi);
+            // The child dumps both the first and the second chance exceptions
+            // when it launches drmingw itself, whereas the system launches it
+            // when the exception is unhandled, which leaves only the second
+            // chance.
+            testWindow(dwDrMingwProcessId, hDrMingwProcess, bUi, bAeDebug ? 1 : 2);
             if (WaitForSingleObject(hDrMingwProcess, 0) != WAIT_OBJECT_0) {
                 TerminateProcess(hDrMingwProcess, EXIT_FAILURE);
                 WaitForSingleObject(hDrMingwProcess, TIMEOUT_MS);

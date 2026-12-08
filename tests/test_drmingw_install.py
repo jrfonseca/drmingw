@@ -20,13 +20,16 @@
 
 '''Test installing and uninstalling drmingw.exe as the JIT debugger.
 
+Once installed, it also has a child crash, and checks, through
+test_drmingw.exe --aedebug, that the system launches drmingw for it.
+
 As this changes the machine-wide AeDebug registry key, it only runs under Wine
 (which is assumed to use a dedicated prefix) or in CI (where the machine is
 thrown away), and is skipped otherwise.  The original AeDebug values are
 restored afterwards regardless.
 
-This script runs natively, while the Windows executables it spawns, drmingw.exe
-and reg.exe, are run through the given emulator (e.g., Wine) when
+This script runs natively, while the Windows executables it spawns
+(drmingw.exe, reg.exe and test_drmingw.exe) are run through the given emulator (e.g., Wine) when
 cross-compiling.
 '''
 
@@ -41,6 +44,9 @@ import sys
 
 # How long to wait for any command to finish, in case a message box shows up.
 TIMEOUT = 60
+
+# How long to wait for test_drmingw.exe, which waits up to TIMEOUT for each step.
+JIT_TIMEOUT = 5 * TIMEOUT
 
 # Exit code telling CTest the test was skipped (see SKIP_RETURN_CODE)
 EXIT_SKIP = 77
@@ -65,6 +71,8 @@ class Tester:
     def __init__(self, options):
         self.emulator = [arg for arg in options.emulator.split(';') if arg]
         self.drmingw = os.path.abspath(options.drmingw)
+        self.testDrMingw = options.test_drmingw
+        self.child = options.child
         self.wine = bool(self.emulator)
         # The registry views drmingw writes to: a 32-bit drmingw writes only
         # to the 32-bit view, while a 64-bit one writes to both.
@@ -86,15 +94,15 @@ class Tester:
             sys.stdout.write('# %s\n' % line)
         sys.stdout.flush()
 
-    def run(self, args, quiet=False):
+    def run(self, args, quiet=False, timeout=TIMEOUT):
         cmd = self.emulator + args
         if not quiet:
             self.diagnostic(' '.join(cmd))
         try:
             p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
-                               timeout=TIMEOUT)
+                               timeout=timeout)
         except subprocess.TimeoutExpired:
-            self.diagnostic('time out (%u sec) exceeded' % TIMEOUT)
+            self.diagnostic('time out (%u sec) exceeded' % timeout)
             return Result(None, '', '')
         stdout = p.stdout.decode('utf-8', 'replace')
         stderr = p.stderr.decode('utf-8', 'replace')
@@ -169,6 +177,14 @@ class Tester:
         self.checkSuccess(self.runDrMingw(['-i', '-v', '-b', '-d']), 'install with options')
         self.checkInstalled(' -v -b -d', 'install with options')
 
+    def testJit(self):
+        '''Have a child crash, for the system to launch the installed drmingw.'''
+        if not self.testDrMingw:
+            return
+        result = self.run([self.testDrMingw, '--aedebug', self.child], timeout=JIT_TIMEOUT)
+        self.ok(result.exitCode == 0, 'JIT debugging exit code is 0 (got %r)' %
+                result.exitCode)
+
     def testUninstall(self):
         self.checkSuccess(self.runDrMingw(['-u']), 'uninstall')
         self.checkUninstalled('uninstall')
@@ -189,6 +205,7 @@ class Tester:
         self.diagnostic('saved %r' % saved)
         try:
             self.testInstall()
+            self.testJit()
             self.testInstallOptions()
             self.testUninstall()
             self.testUninstallAgain()
@@ -209,8 +226,13 @@ def main():
                         help='semicolon separated command to run Windows executables with')
     parser.add_argument('--bits', type=int, choices=(32, 64), default=64,
                         help='whether drmingw.exe is a 32 or 64 bits executable')
+    parser.add_argument('--test-drmingw',
+                        help='path to test_drmingw.exe, to test JIT debugging once installed')
+    parser.add_argument('--child', help='path to test_drmingw_child.exe, for --test-drmingw')
     parser.add_argument('drmingw', help='path to drmingw.exe')
     options = parser.parse_args()
+    if options.test_drmingw and not options.child:
+        parser.error('--test-drmingw requires --child')
 
     tester = Tester(options)
     if not tester.wine and not os.environ.get('CI'):

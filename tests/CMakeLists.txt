@@ -448,17 +448,22 @@ endforeach ()
 # test_drmingw_install
 #
 # Changes the machine-wide JIT debugger, so it only runs under Wine or in
-# CI, and serially, lest a crash in another test lands on it.
+# CI, and serially, lest a crash in another test lands on it.  Once
+# installed, it checks the system launches drmingw for a crashing child of the
+# same architecture, as drmingw registers itself only for its own (and, if 64
+# bits, the 32 bits) registry view.
 #
 
 math (EXPR DRMINGW_BITS "${CMAKE_SIZEOF_VOID_P} * 8")
-add_dependencies (check drmingw)
+add_dependencies (check drmingw test_drmingw test_drmingw_child)
 add_test (
     NAME test_drmingw_install
     COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_drmingw_install.py
         "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
         --bits=${DRMINGW_BITS}
+        --test-drmingw=$<TARGET_FILE:test_drmingw>
+        --child=$<TARGET_FILE:test_drmingw_child>
         $<TARGET_FILE:drmingw>
 )
 set_tests_properties (test_drmingw_install PROPERTIES

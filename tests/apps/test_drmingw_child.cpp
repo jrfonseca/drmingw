@@ -35,6 +35,10 @@
  *
  * merely waits, for drmingw to attach to it by name.
  *
+ *   test_drmingw_child.exe --crash
+ *
+ * merely crashes, for the system to launch the registered AeDebug debugger.
+ *
  * It's built both by the main project, and by this one, so that drmingw's
  * JIT attachment is tested against every toolchain and architecture the test
  * apps are built with.
@@ -180,10 +184,19 @@ main(void)
         Sleep(TIMEOUT_MS);
         return EXIT_SUCCESS;
     }
+    if (argv && argc == 2 && wcscmp(argv[1], L"--crash") == 0) {
+        // Unlike below, don't pass SEM_NOGPFAULTERRORBOX, which stops the
+        // system from launching the AeDebug debugger.
+        SetErrorMode(SEM_FAILCRITICALERRORS);
+        FaultingFunction();
+        fprintf(stderr, "child: unexpectedly survived the fault\n");
+        return EXIT_FAILURE;
+    }
     bool bTid = argv && argc == 3 && wcscmp(argv[1], L"--tid") == 0;
     if (!argv || (argc != 2 && !bTid)) {
         fprintf(stderr, "usage: test_drmingw_child.exe [--tid] <path/to/drmingw.exe>\n"
-                        "       test_drmingw_child.exe --wait\n");
+                        "       test_drmingw_child.exe --wait\n"
+                        "       test_drmingw_child.exe --crash\n");
         return EXIT_FAILURE;
     }
     g_szDrMingw = argv[argc - 1];
