@@ -12,4 +12,4 @@
 set -eu
 
 # https://gitlab.freedesktop.org/ofourdan/xwayland-run
-exec xwfb-run -c weston -s \\-geometry -s 2024x768 -- "$@"
+exec xwfb-run -c weston -n 77 -s \\-nolisten -s unix -s \\-geometry -s 2024x768 -- "$@"
