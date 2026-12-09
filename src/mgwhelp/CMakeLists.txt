@@ -64,4 +64,26 @@ if (WINDBG_FOUND)
             DESTINATION bin
         )
     endif ()
+
+    # Also next to the built binaries, for the tests of test apps with PDBs
+    # under Wine (see tests/apps.cmake).  Wine still prefers its builtin
+    # DbgHelp, unless WINEDLLOVERRIDES tells it otherwise.
+    if (CMAKE_CROSSCOMPILING_EMULATOR)
+        set (WINDBG_FILES dbghelp.dll symsrv.dll symsrv.yes)
+        if (EXISTS "${WINDBG_DIR}/dbgcore.dll")
+            list (APPEND WINDBG_FILES dbgcore.dll)
+        endif ()
+        set (WINDBG_OUTPUTS)
+        foreach (WINDBG_FILE IN LISTS WINDBG_FILES)
+            add_custom_command (
+                OUTPUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${WINDBG_FILE}
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${WINDBG_DIR}/${WINDBG_FILE}" ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${WINDBG_FILE}
+                DEPENDS "${WINDBG_DIR}/${WINDBG_FILE}"
+                VERBATIM
+            )
+            list (APPEND WINDBG_OUTPUTS ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${WINDBG_FILE})
+        endforeach ()
+        add_custom_target (windbg_dlls ALL DEPENDS ${WINDBG_OUTPUTS})
+    endif ()
 endif ()

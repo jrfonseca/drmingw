@@ -118,15 +118,37 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
         message (STATUS "Test apps: skipping ${TEST_APPS_DIR}, as ${CATCHSEGV_ARCH} catchsegv can't debug ${TEST_APPS_ARCH} apps")
         continue ()
     endif ()
-    # Wine's DbgHelp can't read PDBs, so MSVC builds' stack traces would lack
-    # symbols.
+    # Wine's DbgHelp can't read PDBs, so builds with PDBs need Microsoft's
+    # DbgHelp, from WINDBG_DIR, which is copied next to catchsegv, but which
+    # Wine only loads when told to.  MSVC builds are still skipped under Wine,
+    # as Microsoft's CRT DLLs bring problems of their own there.
     string (JSON TEST_APPS_COMPILER_ID GET "${TEST_APPS_JSON}" compiler_id)
-    if (TEST_APPS_WINE AND TEST_APPS_COMPILER_ID STREQUAL "MSVC")
-        message (STATUS "Test apps: skipping ${TEST_APPS_DIR}, as Wine can't read PDBs")
-        continue ()
+    string (JSON TEST_APPS_DEBUG_INFO ERROR_VARIABLE TEST_APPS_ERROR
+        GET "${TEST_APPS_JSON}" debug_info)
+    if (TEST_APPS_ERROR)
+        # Manifests from before debug_info was added
+        if (TEST_APPS_COMPILER_ID STREQUAL "MSVC")
+            set (TEST_APPS_DEBUG_INFO pdb)
+        else ()
+            set (TEST_APPS_DEBUG_INFO dwarf)
+        endif ()
+    endif ()
+    set (TEST_APPS_ENVIRONMENT)
+    if (TEST_APPS_WINE AND TEST_APPS_DEBUG_INFO STREQUAL "pdb")
+        if (TEST_APPS_COMPILER_ID STREQUAL "MSVC")
+            message (STATUS "Test apps: skipping ${TEST_APPS_DIR}, as MSVC apps aren't tested under Wine")
+            continue ()
+        endif ()
+        if (NOT WINDBG_FOUND)
+            message (STATUS "Test apps: skipping ${TEST_APPS_DIR}, as Wine's DbgHelp can't read PDBs, and WINDBG_DIR isn't set")
+            continue ()
+        endif ()
+        set (TEST_APPS_ENVIRONMENT "WINEDLLOVERRIDES=string_append:\;dbghelp,dbgcore=n")
     endif ()
 
     message (STATUS "Test apps: ${TEST_APPS_DIR}")
+    # The tests of this build
+    set (TEST_APPS_BUILD_TESTS)
     if (TEST_APPS_ARCH STREQUAL CATCHSEGV_ARCH)
         set (TEST_APPS_CROSS_ARCH FALSE)
     else ()
@@ -174,6 +196,7 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
                 SKIP_RETURN_CODE 125
                 LABELS apps
             )
+            list (APPEND TEST_APPS_BUILD_TESTS ${TEST_NAME})
             # The lists below name either an app, for all its cases, or one
             # case of it, as <app>/<case>.
             if (TEST_APP_NAME IN_LIST TEST_APPS_DISABLED OR TEST_APP_ID IN_LIST TEST_APPS_DISABLED)
@@ -213,6 +236,7 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
                 SKIP_RETURN_CODE 77
                 LABELS apps
             )
+            list (APPEND TEST_APPS_BUILD_TESTS ${TEST_NAME})
         endforeach ()
     endif ()
 
@@ -235,9 +259,16 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
                 WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
             )
             set_tests_properties (${TEST_NAME} PROPERTIES LABELS apps)
+            list (APPEND TEST_APPS_BUILD_TESTS ${TEST_NAME})
             if (TEST_APPS_CROSS_ARCH AND TEST_APPS_JIT_CROSS_ARCH_XFAIL)
                 set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
             endif ()
         endforeach ()
+    endif ()
+
+    if (TEST_APPS_ENVIRONMENT AND TEST_APPS_BUILD_TESTS)
+        set_tests_properties (${TEST_APPS_BUILD_TESTS} PROPERTIES
+            ENVIRONMENT_MODIFICATION "${TEST_APPS_ENVIRONMENT}"
+        )
     endif ()
 endforeach ()

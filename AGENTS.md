@@ -122,7 +122,7 @@ systemd-run --user --scope -p MemoryMax=20G -p MemorySwapMax=0 --setenv=ASAN_OPT
 
 The apps in `tests/apps/` are built separately and tested by the main build:
 
-1. Build them into `build/apps/<name>`. The `ci/*.sh` scripts use `gcc-<major>-<arch>-linux` (GCC) and `clang-<major>-<triple>-linux` (Clang), and each build writes an `apps.json` manifest.
+1. Build them into `build/apps/<name>`. The `ci/*.sh` scripts use `gcc-<major>-<arch>-linux` (GCC) and `clang-<major>-<arch>-linux` (Clang; also `clang-pdb-<major>-<arch>-linux`, see below), and each build writes an `apps.json` manifest.
 2. The main build takes them through `TEST_APPS` (a CMake list). The scripts collect every directory that has an `apps.json`.
 3. Each app runs through catchsegv as a test named `apps/<build>/<app>`, labelled `apps`. Builds the debugger can't handle (e.g., x86_64 apps for a 32-bit catchsegv) are skipped, so it's safe to pass all of them.
 4. Tests that look inside the debuggee (minidumps, modal dialogs, child processes, JIT attachment) run against each app build's helpers, as `apps/<build>/test_catchsegv_<name>` and `apps/<build>/test_drmingw`. Debugger-only and UI tests use the main project's own helpers.
@@ -145,6 +145,8 @@ cmake build/mingw64 "-DTEST_APPS=$PWD/build/apps/gcc-13-x86_64-linux;$PWD/build/
 Known failures are marked `WILL_FAIL` in `tests/apps.cmake`, by app or by `<app>/<case>`: with GCC (`TEST_APPS_GCC_XFAIL`), and with GCC for i686 on Windows (`TEST_APPS_GCC_X86_WINDOWS_XFAIL`). Each test has a 300 s timeout.
 
 The `dwarf*` apps build the same sources (`tests/apps/dwarf*.{c,cpp,h}`) with different DWARF: versions 3 to 5, `-O2`, line tables only, LTO, `--gc-sections`, and with GCC also `-g3` and `-gdwarf64`. Two more are built for where they load: `dwarf_relocated`, which the loader must relocate even under Wine, and `dwarf_fixed`, built without ASLR, which loads at its preferred base even on Windows (neither is built for aarch64). Each case crashes in one kind of code (other compilation units, inline functions, cold paths, clones, macros, C++ names) and checks the frames. To cover another kind of code, add a case; to cover another kind of DWARF, add an `add_dwarf_app` in `tests/apps/CMakeLists.txt`. mgwhelp doesn't fall back to DbgHelp for modules with DWARF, so Wine's DbgHelp, which reads DWARF too, can't hide its failures.
+
+**Apps with PDBs.** `ci/build-clang.sh` also builds the x86_64 and i686 apps with `-DAPPS_PDB=ON` (Clang only), into `clang-pdb-<major>-<arch>-linux`: CodeView in a `.pdb` next to each binary, which embeds only the PDB's name, and no DWARF (`-Wl,-S`), so symbols come only from the PDB, through DbgHelp. Of the `dwarf*` apps, only the plain `dwarf` is built. `apps.json` records `"debug_info": "pdb"` (or `"dwarf"`; MSVC builds are `pdb`). Wine's DbgHelp can't read PDBs, so under Wine `tests/apps.cmake` runs these builds only when `WINDBG_DIR` is set (Microsoft's dbghelp.dll, which `ci/build-clang.sh` downloads into `downloads/dbghelp/{win64,win32}` and the build copies next to catchsegv), with `WINEDLLOVERRIDES=dbghelp,dbgcore=n`. MSVC app builds are still not tested under Wine.
 
 ### Checks that don't run tests
 

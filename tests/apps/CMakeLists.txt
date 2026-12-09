@@ -131,6 +131,25 @@ if (MINGW)
     set (CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO} -fno-omit-frame-pointer")
 endif ()
 
+# Debug info in PDB files, like MSVC, rather than DWARF, which llvm-mingw can
+# also generate.  The apps embed only their PDB's name, not the path it was
+# built at, as when apps are moved elsewhere, so DbgHelp must find the PDB next
+# to them (https://github.com/jrfonseca/drmingw/issues/91.)  -S strips any
+# DWARF, e.g., from the CRT's objects, so that it's not used instead.
+option (APPS_PDB "Generate PDB files instead of DWARF (Clang only)" OFF)
+if (MSVC)
+    set (APPS_DEBUG_INFO pdb)
+elseif (APPS_PDB)
+    if (NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        message (FATAL_ERROR "APPS_PDB requires Clang")
+    endif ()
+    add_compile_options (-gcodeview)
+    add_link_options (-Wl,--pdb= -Wl,-S "SHELL:-Xlinker -Xlink=-pdbaltpath:%_PDB%")
+    set (APPS_DEBUG_INFO pdb)
+else ()
+    set (APPS_DEBUG_INFO dwarf)
+endif ()
+
 if (MSVC)
     if (CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
         message (STATUS "Using Windows SDK ${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
@@ -316,6 +335,10 @@ if (MINGW)
     endif ()
 
     add_dwarf_app ("")
+endif ()
+
+# The variants differ only in their DWARF, which -Wl,-S strips from PDB builds
+if (MINGW AND NOT APPS_PDB)
     add_dwarf_app (_dwarf3 -gdwarf-3)
     add_dwarf_app (_dwarf4 -gdwarf-4)
     add_dwarf_app (_dwarf5 -gdwarf-5)
@@ -391,6 +414,7 @@ file (WRITE ${CMAKE_BINARY_DIR}/apps.json.tmp "{
   \"compiler_id\": \"${CMAKE_C_COMPILER_ID}\",
   \"compiler_version\": \"${CMAKE_C_COMPILER_VERSION}\",
   \"build_type\": \"${CMAKE_BUILD_TYPE}\",
+  \"debug_info\": \"${APPS_DEBUG_INFO}\",
   \"apps\": [${MANIFEST_APPS}
   ],
   \"helpers\": {${MANIFEST_HELPERS}
