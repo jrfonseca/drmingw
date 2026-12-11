@@ -6,7 +6,15 @@ set -x
 docker_file=${docker_file:-winehq}
 docker_tag=drmingw-$docker_file
 
-test -t 0 -a -t 1 && interactive=true || interactive=false
+# Only interactive from the terminal's foreground process group, as otherwise
+# the terminal stops docker (SIGTTIN) when it reads stdin, e.g., when run as a
+# background job.
+if test -t 0 -a -t 1 && test "$(ps -o pgid= -p $$)" = "$(ps -o tpgid= -p $$)"
+then
+    interactive=true
+else
+    interactive=false
+fi
 
 docker_run () {
     docker run \
