@@ -198,6 +198,49 @@ jobs:
         path: build/*-clang/drmingw-*.7z
         if-no-files-found: error
 
+  # The aarch64 debugger, tested with arm64 Wine natively on GitHub's arm64
+  # runners.  Only the aarch64 app builds can be debugged there.
+  #
+  # Ubuntu's Wine 10.0 overflows the stack dispatching any exception there, and
+  # WineHQ has no arm64 builds, so use Debian testing's (Wine 11.)
+  build-arm64-native:
+    needs: [apps-native, apps-cross-gcc, apps-cross-clang]
+    runs-on: ubuntu-26.04-arm
+    container: debian:testing
+    steps:
+    - name: Install packages
+      timeout-minutes: 15
+      run: |
+        apt-get update -qq
+        DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends \
+          ca-certificates git wget xz-utils python3 procps \
+          cmake ninja-build nsis xwayland-run xauth wine wine64
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+        submodules: recursive
+    # The checkout belongs to another user than the container's root
+    - run: git config --global --add safe.directory '*'
+    - name: Cache Downloads
+      id: cache-downloads
+      uses: actions/cache@v5
+      with:
+        path: downloads/*.xz
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/dependencies-clang.sh') }}
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: apps-*
+        merge-multiple: true
+        path: build/apps
+    - run: CI_STAGE=main TARGETS=aarch64-w64-mingw32-clang ci/build-clang.sh
+    - name: Upload test logs
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: arm64-native-testing-logs
+        path: build/aarch64-w64-mingw32-clang/Testing/Temporary/
+        if-no-files-found: ignore
+
   # See https://github.com/actions/upload-release-asset
   release:
     # https://github.community/t/trigger-job-on-tag-push-only/18076/2

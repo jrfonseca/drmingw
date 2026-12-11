@@ -39,7 +39,8 @@ fi
 
 # Set TARGETS to the targets in $all_targets to build and test the debugger
 # for.  Only the x86_64 one is by default, which is quicker, and still runs
-# both the i686 and the x86_64 apps.
+# both the i686 and the x86_64 apps.  The aarch64 one is tested only on
+# aarch64 hosts, with arm64 Wine (e.g., on GitHub's arm64 runners.)
 targets=${TARGETS:-x86_64-w64-mingw32-clang}
 for target in $targets
 do
@@ -87,6 +88,14 @@ do
 	case $target in
 	x86_64-w64-mingw32-clang|i686-w64-mingw32-clang)
 		CMAKE_CROSSCOMPILING_EMULATOR=$WINE
+		;;
+	aarch64-w64-mingw32-clang)
+		if [ "$(uname -m)" = aarch64 ]
+		then
+			CMAKE_CROSSCOMPILING_EMULATOR=$WINE
+		else
+			CMAKE_CROSSCOMPILING_EMULATOR=
+		fi
 		;;
 	*)
 		CMAKE_CROSSCOMPILING_EMULATOR=
