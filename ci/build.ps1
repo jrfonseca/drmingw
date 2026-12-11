@@ -225,8 +225,10 @@ if ($coverage) {
 }
 
 #
-# Package
+# Package: only when PACKAGE is exactly "true". It defaults to $CI, so local
+# builds skip it, and GitHub's CI=true packages.
 #
-if (Test-Path Env:CI) {
+$package = if ($Env:PACKAGE) { $Env:PACKAGE } else { $Env:CI }
+if ($package -ceq "true") {
     Exec { cmake --build $buildDir --use-stderr --target package }
 }

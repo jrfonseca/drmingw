@@ -104,8 +104,13 @@ do
 
 	cmake_ -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps"
 	coverage_reset $BUILD_DIR/$target
+	build_targets="--target all --target check"
+	if [ "$PACKAGE" = true ]
+	then
+		build_targets="$build_targets --target package"
+	fi
 	# Tests that create windows need a display
-	xwfb_run cmake --build $BUILD_DIR/$target --target all --target check --target package || status=1
+	xwfb_run cmake --build $BUILD_DIR/$target $build_targets || status=1
 
 	coverage_report $BUILD_DIR/$target "llvm-cov gcov"
 done

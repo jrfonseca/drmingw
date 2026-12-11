@@ -75,6 +75,14 @@ test_apps_list () {
 
 
 #
+# Packaging: only when PACKAGE is exactly "true". It defaults to $CI, so local
+# builds skip it, and GitHub's CI=true packages.
+#
+
+PACKAGE=${PACKAGE:-${CI:-}}
+
+
+#
 # Setup WINE
 #
 

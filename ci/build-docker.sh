@@ -27,6 +27,7 @@ docker_run () {
 	    -e "COVERAGE=${COVERAGE:-0}" \
 	    -e "CI_STAGE=${CI_STAGE:-all}" \
 	    -e "TARGETS=${TARGETS:-}" \
+	    -e "PACKAGE=${PACKAGE:-${CI:-}}" \
 	    -u "$(id -u):$(id -g)" \
 	    $docker_tag \
 	    "$@"
