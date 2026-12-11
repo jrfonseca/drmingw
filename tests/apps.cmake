@@ -70,6 +70,14 @@ else ()
     set (TEST_APPS_DISABLED ctrl_break)
 endif ()
 
+# Under arm64 Wine, the stack walk of exceptions raised by RaiseException stops
+# at kernelbase.dll!RaiseException, short of the app's frames.  These are marked
+# as expected failures of the aarch64 apps, so that they're noticed once fixed.
+set (TEST_APPS_AARCH64_XFAIL)
+if (TEST_APPS_WINE)
+    set (TEST_APPS_AARCH64_XFAIL first_chance seh_unhandled)
+endif ()
+
 if (TEST_APPS AND CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
     message (STATUS "Test apps: none run, as there's no CMAKE_CROSSCOMPILING_EMULATOR")
     set (TEST_APPS_DIRS)
@@ -133,6 +141,9 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
         )
         if (TEST_APP_NAME IN_LIST TEST_APPS_DISABLED)
             set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
+        endif ()
+        if (TEST_APPS_ARCH STREQUAL "aarch64" AND TEST_APP_NAME IN_LIST TEST_APPS_AARCH64_XFAIL)
+            set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
         endif ()
     endforeach ()
 

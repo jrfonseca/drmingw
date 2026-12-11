@@ -32,8 +32,12 @@
 int
 main(int argc, char *argv[])
 {
+#if defined(__aarch64__) && defined(__GNUC__)
+    // ARM64's integer division doesn't trap, and GCC and Clang add no check
+    return EXIT_SKIP;
+#endif
     div_t res = div(INT_MIN, -1);  LINE_BARRIER
     return res.quot;
 }
 
-// CHECK_STDERR: /  int_overflow\.exe\!main\+0x[0-9a-f]+  \[.*\bint_overflow\.c:35\]/
+// CHECK_STDERR: /  int_overflow\.exe\!main\+0x[0-9a-f]+  \[.*\bint_overflow\.c:39\]/

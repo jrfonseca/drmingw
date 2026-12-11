@@ -32,9 +32,13 @@
 int
 main(int argc, char *argv[])
 {
+#if defined(__aarch64__) && defined(__GNUC__)
+    // ARM64's integer division doesn't trap, and GCC and Clang add no check
+    return EXIT_SKIP;
+#endif
     div_t res = div(1, 0);  LINE_BARRIER
     return res.quot;
 }
 
-// CHECK_STDERR: /  int_divide_by_zero\.exe\!main\+0x[0-9a-f]+  \[.*\bint_divide_by_zero\.c:35\]/
+// CHECK_STDERR: /  int_divide_by_zero\.exe\!main\+0x[0-9a-f]+  \[.*\bint_divide_by_zero\.c:39\]/
 // CHECK_EXIT_CODE: 0xC0000094
