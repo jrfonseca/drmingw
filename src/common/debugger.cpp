@@ -17,11 +17,13 @@
  */
 
 
+#include <algorithm>
 #include <map>
 #include <string>
 
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <windows.h>
 #include <winioctl.h>
@@ -65,6 +67,9 @@ typedef std::map<DWORD, THREAD_INFO> THREAD_INFO_LIST;
 typedef struct {
     HANDLE hProcess;
     THREAD_INFO_LIST Threads;
+    // Names given by Thread Name Exceptions.  Kept apart from Threads, as
+    // threads created suspended can be named before they're reported.
+    std::map<DWORD, std::wstring> ThreadNames;
     BOOL fBreakpointSignalled;
     BOOL fWowBreakpointSignalled;
     BOOL fDumpWritten;
@@ -324,6 +329,136 @@ readProcessString(HANDLE hProcess, LPCVOID lpBaseAddress, SIZE_T nSize)
     assert(NumberOfBytesRead <= nSize);
     lpszBuffer[NumberOfBytesRead] = '\0';
     return lpszBuffer;
+}
+
+
+// Read a NUL-terminated string, up to a page boundary at a time, so that it
+// doesn't matter whether the memory after it is readable, as access is
+// granted per page.
+static std::string
+readProcessStringZ(HANDLE hProcess, LPCVOID lpBaseAddress, SIZE_T cchMax)
+{
+    SYSTEM_INFO SystemInfo;
+    GetSystemInfo(&SystemInfo);
+    const UINT_PTR PageSize = SystemInfo.dwPageSize;
+
+    std::string s;
+    UINT_PTR Address = (UINT_PTR)lpBaseAddress;
+    while (s.size() < cchMax) {
+        SIZE_T cbChunk = PageSize - Address % PageSize;
+        cbChunk = std::min<SIZE_T>(cbChunk, cchMax - s.size());
+
+        char szChunk[4096];
+        cbChunk = std::min<SIZE_T>(cbChunk, sizeof szChunk);
+
+        SIZE_T cbRead = 0;
+        if (!ReadProcessMemory(hProcess, (LPCVOID)Address, szChunk, cbChunk, &cbRead) ||
+            cbRead != cbChunk) {
+            break;
+        }
+
+        const char *pNul = (const char *)memchr(szChunk, '\0', cbChunk);
+        if (pNul) {
+            s.append(szChunk, pNul - szChunk);
+            break;
+        }
+        s.append(szChunk, cbChunk);
+        Address += cbChunk;
+    }
+    return s;
+}
+
+
+/*
+ * Thread Name Exception, as raised by the MSVC way of naming threads.
+ *
+ * https://learn.microsoft.com/en-us/visualstudio/debugger/tips-for-debugging-threads
+ */
+#define MS_VC_EXCEPTION 0x406D1388
+
+static void
+handleThreadNameException(const DEBUG_EVENT &DebugEvent, PPROCESS_INFO pProcessInfo)
+{
+    const EXCEPTION_RECORD &ExceptionRecord = DebugEvent.u.Exception.ExceptionRecord;
+
+    // THREADNAME_INFO's DWORD members share their ULONG_PTR slots with
+    // padding or other members on 64-bit, so truncate them.
+    if (ExceptionRecord.NumberParameters < 3 ||
+        (DWORD)ExceptionRecord.ExceptionInformation[0] != 0x1000) {
+        return;
+    }
+    LPCVOID lpszName = (LPCVOID)ExceptionRecord.ExceptionInformation[1];
+    DWORD dwThreadId = (DWORD)ExceptionRecord.ExceptionInformation[2];
+    if (dwThreadId == (DWORD)-1) {
+        dwThreadId = DebugEvent.dwThreadId;
+    }
+
+    std::string name = readProcessStringZ(pProcessInfo->hProcess, lpszName, 256);
+    std::wstring wname;
+    int cchName = MultiByteToWideChar(CP_ACP, 0, name.data(), (int)name.size(), nullptr, 0);
+    if (cchName > 0) {
+        wname.resize(cchName);
+        MultiByteToWideChar(CP_ACP, 0, name.data(), (int)name.size(), &wname[0], cchName);
+    }
+
+    if (debugOptions.verbose_flag) {
+        lprintf(L"THREAD_NAME PID=%lu TID=%lu dwThreadID=%lu szName=\"%ls\"\n",
+                DebugEvent.dwProcessId, DebugEvent.dwThreadId, dwThreadId, wname.c_str());
+    }
+
+    pProcessInfo->ThreadNames[dwThreadId] = wname;
+}
+
+
+typedef HRESULT(WINAPI *PFN_GETTHREADDESCRIPTION)(HANDLE, PWSTR *);
+
+// Get the description set with SetThreadDescription, available on Windows 10
+// 1607 and newer.
+static std::wstring
+getThreadDescription(DWORD dwThreadId, HANDLE hThread)
+{
+    static PFN_GETTHREADDESCRIPTION pfnGetThreadDescription =
+        (PFN_GETTHREADDESCRIPTION)GetProcAddress(GetModuleHandleW(L"kernel32"),
+                                                 "GetThreadDescription");
+    std::wstring description;
+    if (!pfnGetThreadDescription) {
+        return description;
+    }
+
+    PWSTR pszDescription = nullptr;
+    HRESULT hr = hThread ? pfnGetThreadDescription(hThread, &pszDescription) : E_FAIL;
+    if (FAILED(hr)) {
+        // Debug event thread handles aren't guaranteed to have
+        // THREAD_QUERY_LIMITED_INFORMATION access
+        HANDLE hQueryThread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, dwThreadId);
+        if (hQueryThread) {
+            hr = pfnGetThreadDescription(hQueryThread, &pszDescription);
+            CloseHandle(hQueryThread);
+        }
+    }
+    if (SUCCEEDED(hr) && pszDescription) {
+        description = pszDescription;
+        LocalFree(pszDescription);
+    }
+    return description;
+}
+
+
+// Print which thread the stack belongs to, but only when it has a name
+static void
+dumpThreadHeader(PPROCESS_INFO pProcessInfo, DWORD dwThreadId, HANDLE hThread)
+{
+    std::wstring name;
+    auto it = pProcessInfo->ThreadNames.find(dwThreadId);
+    if (it != pProcessInfo->ThreadNames.end()) {
+        name = it->second;
+    }
+    if (name.empty()) {
+        name = getThreadDescription(dwThreadId, hThread);
+    }
+    if (!name.empty()) {
+        lprintf(L"Thread %lu \"%ls\":\n", dwThreadId, name.c_str());
+    }
 }
 
 
@@ -612,6 +747,7 @@ TrapThread(DWORD dwProcessId, DWORD dwThreadId)
     if (dwRet != (DWORD)-1) {
         CONTEXT Context;
         if (getThreadContext(hProcess, hThread, &Context)) {
+            dumpThreadHeader(pProcessInfo, dwThreadId, hThread);
             dumpStack(hProcess, hThread, &Context);
         }
         dumpStackModules(hProcess);
@@ -753,13 +889,11 @@ DebugMainLoop(void)
                 }
 
                 /*
-                 * Ignore thread naming exception.
-                 *
-                 * http://msdn.microsoft.com/en-us/library/xcb2z8hs.aspx
-                 *
-                 * TODO: Note down the thread name
+                 * Note down the thread name, and let the thread carry on,
+                 * as debuggers are expected to.
                  */
-                if (ExceptionCode == 0x406d1388) {
+                if (ExceptionCode == MS_VC_EXCEPTION) {
+                    handleThreadNameException(DebugEvent, pProcessInfo);
                     dwContinueStatus = DBG_CONTINUE;
                     break;
                 }
@@ -797,6 +931,7 @@ DebugMainLoop(void)
                     continue;
                 }
 
+                dumpThreadHeader(pProcessInfo, dwThreadId, hThread);
                 dumpStack(pProcessInfo->hProcess, hThread, &Context);
 
                 if (dwThreadId == DebugEvent.dwThreadId) {
@@ -919,12 +1054,14 @@ DebugMainLoop(void)
                 HANDLE hThread = pThreadInfo->hThread;
                 CONTEXT Context;
                 if (getThreadContext(hProcess, hThread, &Context)) {
+                    dumpThreadHeader(pProcessInfo, DebugEvent.dwThreadId, hThread);
                     dumpStack(hProcess, hThread, &Context);
                 }
                 dumpStackModules(hProcess);
             }
 
             pProcessInfo->Threads.erase(DebugEvent.dwThreadId);
+            pProcessInfo->ThreadNames.erase(DebugEvent.dwThreadId);
             break;
 
         case EXIT_PROCESS_DEBUG_EVENT: {
@@ -943,6 +1080,7 @@ DebugMainLoop(void)
                 HANDLE hThread = pThreadInfo->hThread;
                 CONTEXT Context;
                 if (getThreadContext(hProcess, hThread, &Context)) {
+                    dumpThreadHeader(pProcessInfo, DebugEvent.dwThreadId, hThread);
                     dumpStack(hProcess, hThread, &Context);
                 }
                 dumpStackModules(hProcess);
