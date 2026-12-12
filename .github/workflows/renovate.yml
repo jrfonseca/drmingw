@@ -4,6 +4,8 @@ name: renovate
 # only, so main isn't touched. See renovate.json.
 
 on:
+  push:
+    branches: [renovate-trial]
   schedule:
   - cron: '0 5 1 * *'
   workflow_dispatch:
