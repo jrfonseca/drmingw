@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and usage help
+    url: https://github.com/jrfonseca/drmingw/blob/main/README.md
+    about: Read the README first. It covers installation, the JIT debugger, and the catchsegv and exchndl tools.

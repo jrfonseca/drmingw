@@ -1,0 +1,64 @@
+name: Bug report
+description: Something crashes, hangs, or reports the wrong stack trace
+labels: [bug]
+body:
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Search
+      options:
+        - label: I searched the existing issues and didn't find this one.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Dr. Mingw version
+      description: The output of `drmingw -V`, or the release you installed.
+      placeholder: "0.9.13"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: For example, Windows 11 24H2 (build number from `winver`).
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Architecture of the crashing application
+      options:
+        - x86_64
+        - i686 (32-bit)
+        - aarch64
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: toolchain
+    attributes:
+      label: Compiler and toolchain
+      description: How the application was built. For example, "GCC 16.2.0 from niXman mingw-builds, with -g", or "Visual Studio 2022, PDB".
+      placeholder: "GCC 16.2.0 (niXman), -g, DWARF"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The smallest program and steps that show the problem. Attach the source if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Attach the `.RPT` file, or paste the text shown by the debugger dialog or the console.
+      render: text
