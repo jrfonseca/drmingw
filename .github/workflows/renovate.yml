@@ -1,0 +1,43 @@
+name: renovate
+
+# Opens PRs when a vendored submodule (zlib, libdwarf, zstd) has a new release tag.
+# Renovate reuses a clone in its base directory, so the workflow checks the repo out
+# there (with submodules) and unshallows them first. Renovate deletes its clone after
+# each run, so this runs every time.
+
+on:
+  schedule:
+  - cron: '0 5 1 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  renovate:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/renovatebot/renovate@sha256:5dacf9cbea381b9861468c9f23198b7067ceef6d15e74c1667f7120b7ec5751f
+      options: --user root --tmpfs /tmp:exec
+    steps:
+    - name: Check out the repo Renovate reuses
+      uses: actions/checkout@v7
+      with:
+        path: renovate/repos/github/jrfonseca/drmingw
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Unshallow submodules
+      working-directory: renovate/repos/github/jrfonseca/drmingw
+      run: |
+        git submodule foreach --recursive 'if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --unshallow --tags origin; fi'
+    - name: Renovate
+      env:
+        LOG_LEVEL: debug
+        RENOVATE_PLATFORM: github
+        RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+        RENOVATE_REPOSITORIES: jrfonseca/drmingw
+        RENOVATE_ONBOARDING: 'false'
+        RENOVATE_GIT_AUTHOR: 'Renovate Bot <renovate@localhost>'
+      run: |
+        export RENOVATE_BASE_DIR="$GITHUB_WORKSPACE/renovate"
+        renovate
