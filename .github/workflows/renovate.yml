@@ -20,8 +20,26 @@ jobs:
     - uses: actions/checkout@v6
       with:
         fetch-depth: 1
-    - name: Read the config
-      run: echo "RENOVATE_CONFIG=$(jq -c . renovate.json)" >> "$GITHUB_ENV"
+        submodules: recursive
+    - name: Check target commits before a full fetch
+      run: |
+        check() {
+          for pair in thirdparty/zlib:99623ef7097352da7993ba614161fd6a311e046e \
+                      thirdparty/zstd:916e8e70b33317d469a41ee837e47317807815c8 \
+                      thirdparty/libdwarf:9fe92456533379acb87f11ce6fe00ff9f7bfbe18; do
+            path=${pair%%:*}; hash=${pair#*:}
+            if git -C "$path" cat-file -e "$hash^{commit}" 2>/dev/null; then
+              echo "$path $hash present"
+            else
+              echo "$path $hash MISSING"
+            fi
+          done
+        }
+        echo "== before"; check
+        for path in thirdparty/zlib thirdparty/zstd thirdparty/libdwarf; do
+          git -C "$path" fetch --unshallow --tags --prune origin 2>/dev/null || git -C "$path" fetch --tags --prune origin
+        done
+        echo "== after full fetch"; check
     - uses: renovatebot/github-action@v48.0.2
       with:
         token: ${{ secrets.RENOVATE_TOKEN }}
