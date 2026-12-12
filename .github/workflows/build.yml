@@ -14,6 +14,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Linters and formatters, the same as run locally (see .pre-commit-config.yaml)
+  checks:
+    runs-on: ubuntu-26.04
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 1
+    - uses: actions/cache@v6
+      with:
+        path: ~/.cache/pre-commit
+        key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+    - name: pre-commit
+      run: pipx run pre-commit run --all-files --show-diff-on-failure
+
   # The test apps are built by separate jobs, whose artifacts every build job
   # downloads, so that apps built on one OS or by one toolchain are tested on
   # the others too.
@@ -247,7 +261,7 @@ jobs:
     # https://github.community/t/trigger-job-on-tag-push-only/18076/2
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     # Every build, so that no release is made while any fails
-    needs: [build-native, build-cross-gcc, build-cross-clang, build-arm64-native]
+    needs: [checks, build-native, build-cross-gcc, build-cross-clang, build-arm64-native]
     runs-on: windows-2022
     steps:
     - uses: actions/checkout@v7

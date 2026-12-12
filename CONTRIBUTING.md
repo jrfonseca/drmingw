@@ -28,6 +28,7 @@ Use the **Feature request** form. For a large change, open the issue before writ
 ## Before sending a pull request
 
 - Build and run the tests on at least one platform. A green run of the **build** workflow on your branch is the bar.
+- Run the checks in [.pre-commit-config.yaml](.pre-commit-config.yaml) before you push: `pipx run pre-commit run --all-files`. CI runs the same checks. After `pre-commit install` (with pre-commit on your PATH), they run on each commit.
 - Format only the C and C++ files you changed, with clang-format and the config at `src/.clang-format`. Don't run `ci/run-clang-format.sh`: it reformats all of `src/`.
 - Keep each commit to one concern, with a message in the project's style: `area: summary`, for example `tests: cover drmingw's command line` or `ci: publish releases on tag push`.
 - Keep the constraints in [AGENTS.md](AGENTS.md) (no `libwinpthread`, no direct `dbghelp.dll` imports, static linking, no `-gdwarf-aranges`). Reviewers check them.
