@@ -32,5 +32,6 @@
       "enabled": false
     }
   ],
-  "cloneSubmodules": true
+  "cloneSubmodules": true,
+  "prHourlyLimit": 0
 }
