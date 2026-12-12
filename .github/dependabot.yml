@@ -6,7 +6,8 @@ version: 2
 # configured branch, not to a new release tag (renovate.yml does that).
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # The workflows, and the composite actions they use
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: monthly
     commit-message:
