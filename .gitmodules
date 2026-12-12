@@ -11,3 +11,7 @@
 	url = https://github.com/jrfonseca/dwarfstack
 	branch = drmingw
 	shallow = true
+[submodule "thirdparty/zstd"]
+	path = thirdparty/zstd
+	url = https://github.com/facebook/zstd
+	shallow = true

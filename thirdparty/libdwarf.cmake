@@ -113,7 +113,7 @@ target_compile_options (dwarf PRIVATE
 target_link_libraries (dwarf PRIVATE z)
 
 target_link_libraries (dwarf PRIVATE libzstd_static)
-target_include_directories (dwarf PRIVATE ${zstd_SOURCE_DIR}/lib)
+target_include_directories (dwarf PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/zstd/lib)
 
 install (
     FILES libdwarf/src/lib/libdwarf/LIBDWARFCOPYRIGHT

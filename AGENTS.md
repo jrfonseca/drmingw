@@ -18,7 +18,7 @@ Supported build targets: `mingw64` (x86_64), `mingw32` (i686), and with Clang/ll
 | `src/drmingw/` | `drmingw.exe`: the JIT debugger; registers itself to attach on crashes |
 | `src/addr2line/` | `addr2line.exe`: address-to-source-line |
 | `src/catchsegv/` | `catchsegv.exe`: runs a child process and dumps stack traces; used by the tests |
-| `thirdparty/` | libdwarf and zlib (submodules), dwarfstack (submodule, fork `jrfonseca/dwarfstack`, branch `drmingw`), zstd (FetchContent), libiberty and getoptW (in-tree) |
+| `thirdparty/` | libdwarf and zlib (submodules), dwarfstack (submodule, fork `jrfonseca/dwarfstack`, branch `drmingw`), zstd (submodule, v1.5.7), libiberty and getoptW (in-tree) |
 | `tests/` | Unit tests (`test_*.cpp`), driven by CTest |
 | `tests/apps/` | Integration test apps: a separate CMake project, one fault per program |
 | `ci/` | Build and test scripts, shared by GitHub Actions and local use |
@@ -28,7 +28,7 @@ Supported build targets: `mingw64` (x86_64), `mingw32` (i686), and with Clang/ll
 
 ## Building
 
-Run the scripts from the repository root. Each one builds the debugger and runs its tests.
+Run the scripts from the repository root. Each one builds the debugger and runs its tests. Clone with submodules, or run `git submodule update --init --recursive` after cloning: the build needs them.
 
 **Linux, GCC cross-compile** (`ci/build.sh`, needs `mingw-w64`, `ninja-build`, `cmake`, `wine`):
 

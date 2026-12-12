@@ -19,6 +19,17 @@ Recommended:
  * [Python 3.x](https://www.python.org/downloads/) for running some of the tests.
 
 
+## Source
+
+Dr. Mingw vendors its third-party libraries as git submodules. Clone with them:
+
+    git clone --recurse-submodules https://github.com/jrfonseca/drmingw
+
+or, in an existing clone:
+
+    git submodule update --init --recursive
+
+
 ## Native toolchain
 
 It is also possible to build with a native MinGW toolchain, by doing:
