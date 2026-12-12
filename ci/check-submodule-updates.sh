@@ -23,11 +23,14 @@ thirdparty/zstd https://github.com/facebook/zstd ^v[0-9]+(\.[0-9]+)*$
 
 DRY_RUN=${DRY_RUN:-0}
 
-# Issues already opened, open or closed, so a closed one isn't reopened
+# Issues already opened, open or closed, so a closed one isn't reopened for
+# the same release, and the open ones, as "number<TAB>title"
 existing_titles=
+open_issues=
 if [ "$DRY_RUN" != 1 ]
 then
 	existing_titles=$(gh issue list --state all --limit 1000 --json title --jq '.[].title')
+	open_issues=$(gh issue list --state open --limit 1000 --json number,title --jq '.[] | "\(.number)\t\(.title)"')
 fi
 
 while read -r path url pattern
@@ -115,9 +118,17 @@ To update:
 
 This issue was opened by ci/check-submodule-updates.sh. Close it once the update is done, or if you decide to skip this release."
 
+	# Keep one open issue per submodule: if there is one, point it at the
+	# newest release rather than opening a second
+	open_number=$(printf '%s\n' "$open_issues" | awk -F'\t' -v p="$path: " 'index($2, p) == 1 { print $1; exit }')
+
 	if [ "$DRY_RUN" = 1 ]
 	then
 		echo "would open issue: $title"
+	elif [ -n "$open_number" ]
+	then
+		gh issue edit "$open_number" --title "$title" --body "$body"
+		echo "$path: updated open issue #$open_number to $latest"
 	else
 		gh issue create --title "$title" --body "$body"
 	fi
