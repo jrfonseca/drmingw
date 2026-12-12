@@ -24,7 +24,7 @@ jobs:
         fetch-depth: 1
     - name: Renovate
       env:
-        LOG_LEVEL: debug
+        LOG_LEVEL: trace
         RENOVATE_PLATFORM: github
         RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
         RENOVATE_REPOSITORIES: jrfonseca/drmingw
