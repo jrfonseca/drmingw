@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 llvm_release=20261202
 case $(uname -m) in
 aarch64|arm64)

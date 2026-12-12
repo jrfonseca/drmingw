@@ -126,7 +126,7 @@ add_test (
 #
 # test_mgwhelp_stripped
 #
-# Use --strip-debug instad of --strip-all to keep PE symbol table.
+# Use --strip-debug instead of --strip-all to keep PE symbol table.
 #
 
 add_custom_command (

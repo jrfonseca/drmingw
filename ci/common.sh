@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Run tests in parallel, unless told otherwise
 export CTEST_PARALLEL_LEVEL=${CTEST_PARALLEL_LEVEL:-$(getconf _NPROCESSORS_ONLN)}
 

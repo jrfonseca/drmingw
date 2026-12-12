@@ -124,16 +124,16 @@ The sample `sample.exe` application uses the second method above.  Copy all DLLs
 Here is how `sample.RPT` should look like:
 
     -------------------
-    
+
     Error occurred on Tuesday, June 25, 2013 at 08:18:51.
-    
+
     z:\projects\drmingw\sample\sample.exe caused an Access Violation at location 74D2ECC0 in module C:\Windows\syswow64\msvcrt.dll Writing to location 00000001.
-    
+
     Registers:
     eax=00003039 ebx=00000064 ecx=00000001 edx=0028fe50 esi=00003039 edi=0000006f
     eip=74d2ecc0 esp=0028fc5c ebp=0028fe30 iopl=0         nv up ei pl nz na pe nc
     cs=0023  ss=002b  ds=002b  es=002b  fs=0053  gs=002b             efl=00010202
-    
+
     AddrPC   Params
     74D2ECC0 0028FE50 00403064 00000000  msvcrt.dll!_strxfrm_l
     74D2EDC8 74D2E991 00403064 00000000  msvcrt.dll!sscanf
@@ -163,7 +163,7 @@ All the above make Dr. Mingw's CatchSegv ideally suited for test automation.
 Here's the how to use it:
 
     usage: catchsegv [options] -- <command-line>
-    
+
     options:
       -?|-h        displays command line help text
       -v           enables verbose output from the debugger
