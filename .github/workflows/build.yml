@@ -82,6 +82,7 @@ jobs:
       if: "!(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))"
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
+        dry_run: ${{ github.actor == 'dependabot[bot]' }}
         files: cobertura.xml
         fail_ci_if_error: true
         verbose: false
