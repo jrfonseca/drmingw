@@ -14,7 +14,7 @@ runs:
   - id: image
     shell: bash
     run: echo "version=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
-  - uses: actions/cache@v5
+  - uses: actions/cache@v6
     with:
       path: ~/.cache/apt/*.deb
       key: apt-${{ github.job }}-${{ steps.image.outputs.version }}

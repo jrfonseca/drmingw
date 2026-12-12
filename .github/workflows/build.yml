@@ -28,7 +28,7 @@ jobs:
         fetch-depth: 1
     - name: Cache Downloads
       id: cache-downloads
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: |
           downloads/*.7z
@@ -59,7 +59,7 @@ jobs:
         submodules: recursive
     - name: Cache Downloads
       id: cache-downloads
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: |
           downloads/*.7z
@@ -145,7 +145,7 @@ jobs:
         fetch-depth: 1
     - name: Cache Downloads
       id: cache-downloads
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: downloads/*.xz
         key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
@@ -174,7 +174,7 @@ jobs:
         submodules: recursive
     - name: Cache Downloads
       id: cache-downloads
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: downloads/*.xz
         key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
@@ -224,7 +224,7 @@ jobs:
     - run: git config --global --add safe.directory '*'
     - name: Cache Downloads
       id: cache-downloads
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: downloads/*.xz
         key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/dependencies-clang.sh') }}
