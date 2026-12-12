@@ -1,0 +1,159 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository. `CLAUDE.md` imports this file.
+
+## Project overview
+
+Dr. Mingw is a just-in-time debugger and crash reporter for Windows applications built with MinGW/GCC or Clang. On an unhandled exception it attaches to the faulting process, resolves symbols from DWARF or PDB, and produces a readable stack trace. It builds Windows PE binaries (EXE/DLL), and is cross-compiled from Linux or built natively on Windows. Wine runs the Windows binaries during tests.
+
+Supported build targets: `mingw64` (x86_64), `mingw32` (i686), and with Clang/llvm-mingw also `aarch64`.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/common/` | Static library: debugger attach, logging, symbol lookup wrappers |
+| `src/mgwhelp/` | `mgwhelp.dll`: DbgHelp replacement that reads DWARF from MinGW PE binaries |
+| `src/exchndl/` | `exchndl.dll`: embeddable exception handler, writes `.RPT` reports |
+| `src/drmingw/` | `drmingw.exe`: the JIT debugger; registers itself to attach on crashes |
+| `src/addr2line/` | `addr2line.exe`: address-to-source-line |
+| `src/catchsegv/` | `catchsegv.exe`: runs a child process and dumps stack traces; used by the tests |
+| `thirdparty/` | libdwarf and zlib (submodules), dwarfstack (submodule, fork `jrfonseca/dwarfstack`, branch `drmingw`), zstd (FetchContent), libiberty and getoptW (in-tree) |
+| `tests/` | Unit tests (`test_*.cpp`), driven by CTest |
+| `tests/apps/` | Integration test apps: a separate CMake project, one fault per program |
+| `ci/` | Build and test scripts, shared by GitHub Actions and local use |
+| `ci/toolchain/` | CMake toolchain files: `{x86_64,i686}-w64-mingw32-gcc.cmake`, `{x86_64,i686,aarch64}-w64-mingw32-clang.cmake` |
+| `cmake/` | `CheckDependencies.cmake`, `FindWinDbg.cmake`, `StaticCRT.cmake`, `TargetArch.cmake` |
+| `ci/docker/` | Optional local Docker image (`winehq`), for `ci/build-docker.sh` |
+
+## Building
+
+Run the scripts from the repository root. Each one builds the debugger and runs its tests.
+
+**Linux, GCC cross-compile** (`ci/build.sh`, needs `mingw-w64`, `ninja-build`, `cmake`, `wine`):
+
+```sh
+ci/build.sh                          # x86_64 debugger, tests against x86_64 and i686 apps
+TARGETS="mingw64 mingw32" ci/build.sh  # also the i686 debugger
+```
+
+**Linux, Clang/llvm-mingw** (`ci/build-clang.sh`; downloads a pinned llvm-mingw, checked by SHA256):
+
+```sh
+ci/build-clang.sh                    # x86_64 debugger
+TARGETS="x86_64-w64-mingw32-clang i686-w64-mingw32-clang aarch64-w64-mingw32-clang" ci/build-clang.sh
+```
+
+The aarch64 debugger is tested only on aarch64 hosts, with a native arm64 Wine. On other hosts the scripts build it but don't run its tests.
+
+**Native Windows** (`ci\build.ps1`, needs PowerShell; downloads pinned, checksummed toolchains into `downloads\`):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\build.ps1 -target mingw64
+```
+
+**Manual CMake** (single architecture):
+
+```sh
+cmake -S . -B build/mingw64 -G Ninja \
+    --toolchain ci/toolchain/x86_64-w64-mingw32-gcc.cmake \
+    -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_CROSSCOMPILING_EMULATOR=$(which wine)
+cmake --build build/mingw64
+```
+
+**Docker (optional, local):** `ci/build-docker.sh` builds the `winehq` image and runs `ci/build.sh` in it. Set `build_script=ci/build-clang.sh` to run the Clang build instead. It needs `docker buildx`.
+
+### Environment variables for `ci/*.sh`
+
+| Variable | Effect |
+|---|---|
+| `CI_STAGE` | `apps` (build test apps only), `main` (build and test the debugger against existing app builds), `all` (default) |
+| `TARGETS` | Targets to build and test (see above) |
+| `COVERAGE=1` | Enable gcov coverage and write `coverage.html` into the build directory (not for Release builds) |
+| `PACKAGE=true` | Build the `package` target (a `.7z`). Defaults to `$CI`. |
+| `BUILD_DIR` | Defaults to `$PWD/build` |
+| `WINE` | Defaults to `which wine` |
+| `CMAKE_BUILD_TYPE` | Defaults to `Debug`. `Release` for a tag push in GitHub Actions. |
+| `CTEST_PARALLEL_LEVEL` | Defaults to the number of CPUs |
+
+## Testing
+
+### Running the tests
+
+The build scripts run the tests. To run them again:
+
+```sh
+ci/headless.sh cmake --build build/mingw64 --target check     # unit tests, preferred
+ci/headless.sh ctest --test-dir build/mingw64 --output-on-failure
+ci/headless.sh ctest --test-dir build/mingw64 -L apps -R stack_overflow --output-on-failure   # integration tests, filtered
+```
+
+- Run tests that create windows or message boxes under `ci/headless.sh`. It starts an Xwayland/Weston display (needs `xwayland-run`) for the command, so each invocation gets its own display.
+- `ci/common.sh` creates a Wine prefix at `$BUILD_DIR/wine` (runs `wineboot --init` on first use, and sets `ShowCrashDialog=0`). Use that prefix; don't use `~/.wine`. Source `ci/common.sh` only from the repository root, because it resolves paths relative to the current directory.
+- `tests/test_catchsegv.py` runs natively and runs Windows executables through `CMAKE_CROSSCOMPILING_EMULATOR` itself.
+- On Windows, CTest's `apps` label runs through `ci\spawndesk.py`, which launches on a hidden desktop.
+
+### Test apps (integration tests)
+
+The apps in `tests/apps/` are built separately and tested by the main build:
+
+1. Build them into `build/apps/<name>`. The `ci/*.sh` scripts use `gcc-<major>-<arch>-linux` (GCC) and `clang-<major>-<triple>-linux` (Clang), and each build writes an `apps.json` manifest.
+2. The main build takes them through `TEST_APPS` (a CMake list). The scripts collect every directory that has an `apps.json`.
+3. Each app runs through catchsegv as a test named `apps/<build>/<app>`, labelled `apps`. Builds the debugger can't handle (e.g., x86_64 apps for a 32-bit catchsegv) are skipped, so it's safe to pass all of them.
+4. Tests that look inside the debuggee (minidumps, modal dialogs, child processes, JIT attachment) run against each app build's helpers, as `apps/<build>/test_catchsegv_<name>` and `apps/<build>/test_drmingw`. Debugger-only and UI tests use the main project's own helpers.
+
+Manual form:
+
+```sh
+cmake -S tests/apps -B build/apps/gcc-13-x86_64-linux -G Ninja \
+    --toolchain $PWD/ci/toolchain/x86_64-w64-mingw32-gcc.cmake -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/apps/gcc-13-x86_64-linux
+cmake build/mingw64 "-DTEST_APPS=$PWD/build/apps/gcc-13-x86_64-linux;$PWD/build/apps/gcc-13-i686-linux"
+```
+
+`tests/apps/test.py catchsegv.exe app.exe app.c` runs one app and checks it against its source's annotations. It exits with 125 when the app skips itself. Annotations: `// CHECK_EXIT_CODE:`, `// CHECK_STDOUT:`, `// CHECK_STDERR:`, and `// CATCHSEGV_OPTIONS: <options>`. Known cross-architecture failures are marked `WILL_FAIL` in `tests/apps.cmake`. Each test has a 300 s timeout.
+
+### Checks that don't run tests
+
+```sh
+python3 tests/check_dynamic_linkage.py --objdump=x86_64-w64-mingw32-objdump --validate build/mingw64/bin/*.dll build/mingw64/bin/*.exe
+```
+
+## CI (GitHub Actions)
+
+`.github/workflows/build.yml` is the only workflow.
+
+- **Triggers:** every push (any branch), every pull request, and a monthly schedule.
+- **Concurrency:** grouped by workflow and ref, with `cancel-in-progress: true`. Tags each get their own group, so a later push can't cancel a release.
+- **Jobs:** `apps-native` (Windows) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-cross-gcc`, `build-cross-clang`, and `build-arm64-native` (Ubuntu arm64, Debian testing container, Wine 11) download every app build and test the debugger against all of them.
+- **Coverage:** only `build-native (mingw64)` uploads to Codecov (`codecov.yml`, status checks informational only). It runs gcovr with `--exclude-unreachable-branches --exclude-throw-branches`.
+- **Release:** a tag push (`refs/tags/*`) makes a Release build, waits for every build job, then runs the release job. That job checks the tag against `VERSION` in `CMakeLists.txt` and publishes the GitHub release with generated notes. Nothing else is needed.
+
+To cut a release:
+
+1. Set `VERSION` in `CMakeLists.txt` (the `project()` call).
+2. Tag it with the same version, with no `v` prefix, and push the tag (e.g., `git tag 0.9.14 && git push origin 0.9.14`). The release job fails before publishing if they don't match.
+
+## Critical constraints
+
+1. **No `libwinpthread-1.dll`.** Use Win32 threads only. `cmake/CheckDependencies.cmake` fails the build if any binary imports `libwinpthread`, `libgcc`, `libstdc++`, or `libssp`.
+2. **No direct `dbghelp.dll` imports.** Code links `mgwhelp_implib` (the `mgwhelp.dll` import library) and includes `<dbghelp.h>` only for declarations. Only `src/mgwhelp` itself links `dbghelp.dll`, from `WINDBG_DIR`.
+3. **Static linking.** Binaries use `-static`, plus `-static-libgcc` and `-static-libstdc++` for GCC. No MinGW runtime DLLs in the dependency tree.
+4. **`-fno-omit-frame-pointer`** on the test apps (set in `tests/apps/CMakeLists.txt`), so stack unwinding works in the tests.
+5. **32-bit import libraries.** On i686 GCC builds, `src/mgwhelp` and `src/exchndl` generate their import libraries with `dlltool --kill-at`.
+6. **No `-gdwarf-aranges`.** mgwhelp finds symbols and lines without `.debug_aranges`, and Clang emits none by default. `test_mgwhelp_noaranges` and the Clang test apps cover this path, so don't add the flag.
+
+## Code style
+
+- **Formatting:** clang-format, config `src/.clang-format` (LLVM-based, 100 columns, Allman braces, `SortIncludes: false`, right-aligned pointers). Run `ci/run-clang-format.sh`.
+- **Don't run `ci/run-clang-format.sh` on existing code.** It reformats all of `src/`. Put formatting changes in their own commit.
+- **Static analysis:** clang-tidy config `.clang-tidy`, run with `ci/run-clang-tidy.py`.
+- **Indentation:** 4 spaces for C, C++, Python and CMake; tabs in `.def` files. `.editorconfig` is the source of truth.
+
+## Working in this repo
+
+- Keep commits small, one concern each. Mass reformatting gets its own commit.
+- Don't commit build output (`build/`, `downloads/`, `*.dll`, `*.exe`, `*.dmp` are git-ignored) or `*.rpt`.
+- Tests that depend on the desktop, windows, or Wine timing are the flaky ones. The Save As UI check in `tests/test_drmingw.cpp` (`TEST_SAVE_AS`) was flaky on native Windows and was re-enabled in `d6a52e1`, with retries and a 5-second timeout per attempt. Its comment there is stale.
+- The `ci/` scripts are the source of truth for how CI builds. If CI and these notes disagree, trust the scripts and fix this file.
