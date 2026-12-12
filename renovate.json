@@ -2,25 +2,35 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "onboarding": false,
   "requireConfig": "required",
-  "enabledManagers": ["git-submodules"],
+  "enabledManagers": [
+    "git-submodules"
+  ],
   "git-submodules": {
     "enabled": true
   },
   "packageRules": [
     {
       "description": "zlib and zstd tags: v1.4, v1.6.0, and so on (two-part versions too)",
-      "matchDepNames": ["thirdparty/zlib", "thirdparty/zstd"],
+      "matchDepNames": [
+        "thirdparty/zlib",
+        "thirdparty/zstd"
+      ],
       "versioning": "regex:^v(?<major>\\d+)(\\.(?<minor>\\d+))?(\\.(?<patch>\\d+))?$"
     },
     {
       "description": "libdwarf tags: libdwarf-2.3.4",
-      "matchDepNames": ["thirdparty/libdwarf"],
+      "matchDepNames": [
+        "thirdparty/libdwarf"
+      ],
       "versioning": "regex:^libdwarf-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     },
     {
       "description": "dwarfstack tracks the maintainer's fork branch, not releases",
-      "matchDepNames": ["thirdparty/dwarfstack"],
+      "matchDepNames": [
+        "thirdparty/dwarfstack"
+      ],
       "enabled": false
     }
-  ]
+  ],
+  "cloneSubmodules": true
 }
