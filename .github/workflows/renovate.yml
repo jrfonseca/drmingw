@@ -30,3 +30,4 @@ jobs:
         RENOVATE_BASE_BRANCHES: renovate-trial
         RENOVATE_ONBOARDING: 'false'
         RENOVATE_REQUIRE_CONFIG: optional
+        LOG_LEVEL: debug
