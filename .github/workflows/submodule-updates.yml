@@ -1,0 +1,24 @@
+name: submodule-updates
+
+# Monthly: open an issue for each new release of a vendored submodule. See
+# ci/check-submodule-updates.sh.
+
+on:
+  schedule:
+  - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+    - run: ci/check-submodule-updates.sh
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
