@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-26.04
     container:
       image: ghcr.io/renovatebot/renovate@sha256:5dacf9cbea381b9861468c9f23198b7067ceef6d15e74c1667f7120b7ec5751f
-      options: --tmpfs /tmp:exec
+      options: --user root --tmpfs /tmp:exec
     steps:
     - uses: actions/checkout@v6
       with:
