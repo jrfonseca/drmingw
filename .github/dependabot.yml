@@ -1,10 +1,9 @@
 version: 2
 
-# Monthly, so the noise stays low. The GitHub Actions updates go into one PR,
-# so one CI run covers them all. Submodules are not covered: Dependabot's
+# Monthly, so the noise stays low. Each ecosystem's updates go into one PR, so
+# one CI run covers them all. Submodules are not covered: Dependabot's
 # gitsubmodule ecosystem moves a submodule to the latest commit of its
-# configured branch, not to a new release tag. pip and pre-commit are left out:
-# nothing is pinned in them yet, and pre-commit comes with Phase 5.
+# configured branch, not to a new release tag (renovate.yml does that).
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -14,4 +13,13 @@ updates:
       prefix: ci
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+    groups:
+      pre-commit:
         patterns: ["*"]
