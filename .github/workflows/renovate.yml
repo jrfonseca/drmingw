@@ -1,7 +1,8 @@
 name: renovate
 
 # Trial: opens PRs for new submodule releases, against the renovate-trial branch
-# only, so main isn't touched. See renovate.json.
+# only, so main isn't touched. The config is read from renovate.json on this
+# branch, and passed inline, because Renovate otherwise reads it from main.
 
 on:
   push:
@@ -16,9 +17,16 @@ jobs:
   renovate:
     runs-on: ubuntu-26.04
     steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+    - name: Read the config
+      run: echo "RENOVATE_CONFIG=$(jq -c . renovate.json)" >> "$GITHUB_ENV"
     - uses: renovatebot/github-action@v48.0.2
       with:
         token: ${{ secrets.RENOVATE_TOKEN }}
       env:
         RENOVATE_REPOSITORIES: jrfonseca/drmingw
         RENOVATE_BASE_BRANCHES: renovate-trial
+        RENOVATE_ONBOARDING: 'false'
+        RENOVATE_REQUIRE_CONFIG: optional
