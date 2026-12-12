@@ -7,7 +7,7 @@
 	path = thirdparty/libdwarf
 	url = https://github.com/davea42/libdwarf-code
 	shallow = true
-	branch = libdwarf-2.1.0
+	branch = libdwarf-2.3.4
 [submodule "thirdparty/dwarfstack"]
 	path = thirdparty/dwarfstack
 	url = https://github.com/jrfonseca/dwarfstack
