@@ -126,7 +126,6 @@ Workflows:
 
 - `build.yml`: lint, build and test, release. Described below.
 - `renovate.yml`: monthly, opens PRs for new release tags of zlib, libdwarf and zstd (`renovate.json`). Its submodule updater needs every submodule to stay `shallow = true` in `.gitmodules`.
-- `submodule-updates.yml`: monthly, opens an issue per new submodule release (`ci/check-submodule-updates.sh`).
 - Dependabot (`.github/dependabot.yml`) bumps GitHub Actions and pre-commit hooks monthly.
 
 `build.yml`:
