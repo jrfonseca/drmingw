@@ -24,6 +24,7 @@ configure_file (libdwarf/cmake/config.h.in
 
 # See libdwarf/src/lib/libdwarf/CMakeLists.txt
 add_library (dwarf STATIC
+    libdwarf/src/lib/libdwarf/dwarf_64machoread.c
     libdwarf/src/lib/libdwarf/dwarf_abbrev.c
     libdwarf/src/lib/libdwarf/dwarf_alloc.c
     libdwarf/src/lib/libdwarf/dwarf_arange.c
@@ -46,6 +47,8 @@ add_library (dwarf STATIC
     libdwarf/src/lib/libdwarf/dwarf_form_class_names.c
     libdwarf/src/lib/libdwarf/dwarf_frame.c
     libdwarf/src/lib/libdwarf/dwarf_frame2.c
+    libdwarf/src/lib/libdwarf/dwarf_frame_cfa_read.c
+    libdwarf/src/lib/libdwarf/dwarf_frame_iter.c
     libdwarf/src/lib/libdwarf/dwarf_gdbindex.c
     libdwarf/src/lib/libdwarf/dwarf_generic_init.c
     libdwarf/src/lib/libdwarf/dwarf_global.c
@@ -59,6 +62,8 @@ add_library (dwarf STATIC
     libdwarf/src/lib/libdwarf/dwarf_local_malloc.c
     libdwarf/src/lib/libdwarf/dwarf_locationop_read.c
     libdwarf/src/lib/libdwarf/dwarf_loclists.c
+    libdwarf/src/lib/libdwarf/dwarf_lname_version.c
+    libdwarf/src/lib/libdwarf/dwarf_lvn_name.c
     libdwarf/src/lib/libdwarf/dwarf_machoread.c
     libdwarf/src/lib/libdwarf/dwarf_macro.c
     libdwarf/src/lib/libdwarf/dwarf_macro5.c
