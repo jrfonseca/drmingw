@@ -1,0 +1,5 @@
+# Runner labels that actionlint's bundled list does not know yet.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+    - ubuntu-26.04-arm

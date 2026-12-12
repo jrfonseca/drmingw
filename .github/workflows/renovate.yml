@@ -29,6 +29,7 @@ jobs:
     - name: Unshallow submodules
       working-directory: renovate/repos/github/jrfonseca/drmingw
       run: |
+        # shellcheck disable=SC2016 # $(...) must expand inside the foreach shell, not here
         git submodule foreach --recursive 'if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --unshallow --tags origin; fi'
     - name: Renovate
       env:

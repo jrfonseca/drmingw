@@ -1,0 +1,36 @@
+# Run `pre-commit run --all-files` locally, or `pre-commit install` to run on each commit.
+# CI runs the same command (see .github/workflows/build.yml).
+# thirdparty/ holds vendored submodules and is not checked.
+exclude: ^thirdparty/
+
+repos:
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v6.0.0
+  hooks:
+  - id: trailing-whitespace
+    # LICENSE.txt keeps its form feed page breaks on purpose.
+    exclude: ^LICENSE\.txt$
+    args: [--markdown-linebreak-ext=md]
+  - id: end-of-file-fixer
+  - id: mixed-line-ending
+    args: [--fix=lf]
+  - id: check-merge-conflict
+  - id: check-yaml
+
+- repo: https://github.com/codespell-project/codespell
+  rev: v2.4.3
+  hooks:
+  - id: codespell
+    # Words that look like typos but are not (.codespell-ignore.txt).
+    args: [--ignore-words=.codespell-ignore.txt]
+
+- repo: https://github.com/shellcheck-py/shellcheck-py
+  rev: v0.11.0.1
+  hooks:
+  - id: shellcheck
+    args: [--severity=error]
+
+- repo: https://github.com/rhysd/actionlint
+  rev: v1.7.12
+  hooks:
+  - id: actionlint
