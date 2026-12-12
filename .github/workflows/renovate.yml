@@ -1,8 +1,8 @@
 name: renovate
 
 # Trial: runs the Renovate container directly against the renovate-trial branch.
-# Renovate reuses a clone in its base directory, so we clone the repo and fully
-# unshallow the submodules there first. Renovate deletes its clone after each run.
+# Renovate reuses a clone in its base directory, so we check the repo out there
+# (with submodules) and unshallow them first. Renovate deletes its clone after each run.
 
 on:
   push:
@@ -15,26 +15,23 @@ permissions: {}
 
 jobs:
   renovate:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     container:
       image: ghcr.io/renovatebot/renovate@sha256:5dacf9cbea381b9861468c9f23198b7067ceef6d15e74c1667f7120b7ec5751f
       options: --user root --tmpfs /tmp:exec
     steps:
-    - name: Prepare the clone Renovate reuses
+    - name: Check out the repo Renovate reuses
+      uses: actions/checkout@v7
+      with:
+        path: renovate/repos/github/jrfonseca/drmingw
+        ref: renovate-trial
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Unshallow submodules
+      working-directory: renovate/repos/github/jrfonseca/drmingw
       run: |
-        set -eu
-        base=/tmp/renovate
-        dir=$base/repos/github/jrfonseca/drmingw
-        rm -rf "$base"
-        mkdir -p "$(dirname "$dir")"
-        git clone --branch renovate-trial https://github.com/jrfonseca/drmingw.git "$dir"
-        cd "$dir"
-        git submodule update --init --recursive
-        for s in thirdparty/zlib thirdparty/libdwarf thirdparty/zstd thirdparty/dwarfstack; do
-          if [ "$(git -C "$s" rev-parse --is-shallow-repository)" = true ]; then
-            git -C "$s" fetch --unshallow --tags origin
-          fi
-        done
+        git submodule foreach --recursive 'if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --unshallow --tags origin; fi'
     - name: Renovate
       env:
         LOG_LEVEL: debug
@@ -44,9 +41,8 @@ jobs:
         RENOVATE_BASE_BRANCHES: renovate-trial
         RENOVATE_ONBOARDING: 'false'
         RENOVATE_REQUIRE_CONFIG: optional
-        RENOVATE_BASE_DIR: /tmp/renovate
         RENOVATE_GIT_AUTHOR: 'Renovate Bot <renovate@localhost>'
       run: |
-        cd /tmp/renovate/repos/github/jrfonseca/drmingw
-        export RENOVATE_CONFIG="$(cat renovate.json)"
+        export RENOVATE_BASE_DIR="$GITHUB_WORKSPACE/renovate"
+        export RENOVATE_CONFIG="$(cat "$RENOVATE_BASE_DIR/repos/github/jrfonseca/drmingw/renovate.json")"
         renovate
