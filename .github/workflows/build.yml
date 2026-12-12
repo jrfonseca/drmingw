@@ -253,6 +253,17 @@ jobs:
       with:
         fetch-depth: 1
         submodules: recursive
+    # Fail before publishing if the tag doesn't match the version in CMakeLists.txt
+    - name: Check tag matches version
+      shell: bash
+      env:
+        TAG: ${{ github.ref_name }}
+      run: |
+        version=$(awk '/^ *VERSION [0-9]/ { print $2; exit }' CMakeLists.txt)
+        if [ "$version" != "$TAG" ]; then
+          echo "error: tag $TAG doesn't match CMakeLists.txt version $version" >&2
+          exit 1
+        fi
     - uses: actions/download-artifact@v8
       id: download
       with:
@@ -271,7 +282,7 @@ jobs:
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: >
-        gh release create --draft --title "${{ github.ref_name }}" --generate-notes "${{ github.ref_name }}"
+        gh release create --title "${{ github.ref_name }}" --generate-notes "${{ github.ref_name }}"
         ${{ steps.assets.outputs.mingw32-path }}
         ${{ steps.assets.outputs.mingw64-path }}
         ${{ steps.assets.outputs.mingw64-arm-path }}
