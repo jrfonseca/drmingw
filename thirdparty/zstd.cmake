@@ -1,5 +1,5 @@
-# zstd is the thirdparty/zstd submodule, pinned to the v1.5.7 tag. Its CMake
-# build is used as the README suggests for FetchContent:
+# zstd is the thirdparty/zstd submodule, pinned to the release tag named in
+# .gitmodules. Its CMake build is used as the README suggests for FetchContent:
 # https://github.com/facebook/zstd/blob/dev/build/cmake/README.md#how-to-use-it-with-cmake-fetchcontent
 
 if (NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/zstd/build/cmake/CMakeLists.txt)

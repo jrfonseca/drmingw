@@ -77,9 +77,9 @@
 // Wine, dialogs take about 2 seconds to go away.
 #define ATTEMPT_TIMEOUT_MS 5000
 
-// The Save As test has been flaky on native Windows, where the Vista style
-// dialog sometimes ignores the file name or OK, so it's disabled until proven
-// solid.
+// The Save As test was flaky on native Windows, where the Vista style dialog
+// sometimes ignores the file name or OK, so each step is retried, with
+// ATTEMPT_TIMEOUT_MS per attempt. Set this to 0 to skip it.
 #define TEST_SAVE_AS 1
 
 
