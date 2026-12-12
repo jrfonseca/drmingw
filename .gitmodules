@@ -1,12 +1,10 @@
 [submodule "thirdparty/zlib"]
 	path = thirdparty/zlib
 	url = https://github.com/madler/zlib
-	shallow = true
 	branch = v1.3.1
 [submodule "thirdparty/libdwarf"]
 	path = thirdparty/libdwarf
 	url = https://github.com/davea42/libdwarf-code
-	shallow = true
 	branch = libdwarf-2.1.0
 [submodule "thirdparty/dwarfstack"]
 	path = thirdparty/dwarfstack
@@ -16,5 +14,4 @@
 [submodule "thirdparty/zstd"]
 	path = thirdparty/zstd
 	url = https://github.com/facebook/zstd
-	shallow = true
 	branch = v1.5.7
