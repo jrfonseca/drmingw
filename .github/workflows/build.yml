@@ -13,6 +13,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Read-only by default (the repository's default token can write), as the
+# builds run third-party code, e.g., in Renovate's submodule bump PRs.  Jobs
+# that need more ask for it.
+permissions:
+  contents: read
+
 jobs:
   # Linters and formatters, the same as run locally (see .pre-commit-config.yaml)
   checks:
@@ -20,6 +26,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 1
     - uses: actions/cache@v6
       with:
@@ -39,6 +46,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 1
     - name: Cache Downloads
       id: cache-downloads
@@ -69,6 +77,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 1
         submodules: recursive
     - name: Cache Downloads
@@ -93,7 +102,12 @@ jobs:
       run: .\ci\build.ps1 -target ${{ matrix.target }} -coverage -stage main
     - name: codecov
       uses: codecov/codecov-action@v7
-      if: "!(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))"
+      # Not for releases, nor for Renovate's branches and PRs: their builds run
+      # third-party code, which mustn't get near the token.
+      if: >-
+        !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) &&
+        !startsWith(github.ref, 'refs/heads/renovate/') &&
+        !startsWith(github.head_ref, 'renovate/')
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         dry_run: ${{ github.actor == 'dependabot[bot]' }}
@@ -113,6 +127,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 1
     - uses: ./.github/actions/apt-get-install
       timeout-minutes: 15
@@ -135,6 +150,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 1
         submodules: recursive
     - uses: ./.github/actions/apt-get-install
@@ -156,6 +172,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 1
     - name: Cache Downloads
       id: cache-downloads
@@ -184,6 +201,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 1
         submodules: recursive
     - name: Cache Downloads
@@ -232,6 +250,7 @@ jobs:
           cmake ninja-build nsis xwayland-run xauth wine wine64
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 1
         submodules: recursive
     # The checkout belongs to another user than the container's root
@@ -262,10 +281,13 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     # Every build, so that no release is made while any fails
     needs: [checks, build-native, build-cross-gcc, build-cross-clang, build-arm64-native]
+    permissions:
+      contents: write
     runs-on: windows-2022
     steps:
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 1
         submodules: recursive
     # Fail before publishing if the tag doesn't match the version in CMakeLists.txt
