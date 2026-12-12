@@ -33,5 +33,6 @@
     }
   ],
   "cloneSubmodules": true,
-  "prHourlyLimit": 0
+  "prHourlyLimit": 0,
+  "fullClone": true
 }
