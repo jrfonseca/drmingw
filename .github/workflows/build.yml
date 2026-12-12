@@ -23,7 +23,7 @@ jobs:
       matrix:
         target: [mingw64, mingw32]
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 1
     - name: Cache Downloads
@@ -53,7 +53,7 @@ jobs:
       matrix:
         target: [mingw64, mingw32]
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 1
         submodules: recursive
@@ -97,7 +97,7 @@ jobs:
   apps-cross-gcc:
     runs-on: ubuntu-26.04
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 1
     - uses: ./.github/actions/apt-get-install
@@ -119,7 +119,7 @@ jobs:
     needs: [apps-native, apps-cross-gcc, apps-cross-clang]
     runs-on: ubuntu-26.04
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 1
         submodules: recursive
@@ -140,7 +140,7 @@ jobs:
   apps-cross-clang:
     runs-on: ubuntu-26.04
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 1
     - name: Cache Downloads
@@ -168,7 +168,7 @@ jobs:
     needs: [apps-native, apps-cross-gcc, apps-cross-clang]
     runs-on: ubuntu-26.04
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 1
         submodules: recursive
@@ -216,7 +216,7 @@ jobs:
         DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends \
           ca-certificates git wget xz-utils python3 procps \
           cmake ninja-build nsis xwayland-run xauth wine wine64
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 1
         submodules: recursive
@@ -250,7 +250,7 @@ jobs:
     needs: [build-native, build-cross-gcc, build-cross-clang, build-arm64-native]
     runs-on: windows-2022
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 1
         submodules: recursive
