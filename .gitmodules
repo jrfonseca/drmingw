@@ -1,7 +1,7 @@
 [submodule "thirdparty/zlib"]
 	path = thirdparty/zlib
 	url = https://github.com/madler/zlib
-	branch = v1.3.1
+	branch = v1.4
 [submodule "thirdparty/libdwarf"]
 	path = thirdparty/libdwarf
 	url = https://github.com/davea42/libdwarf-code
