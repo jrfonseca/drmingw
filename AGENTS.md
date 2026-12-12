@@ -18,7 +18,7 @@ Supported build targets: `mingw64` (x86_64), `mingw32` (i686), and with Clang/ll
 | `src/drmingw/` | `drmingw.exe`: the JIT debugger; registers itself to attach on crashes |
 | `src/addr2line/` | `addr2line.exe`: address-to-source-line |
 | `src/catchsegv/` | `catchsegv.exe`: runs a child process and dumps stack traces; used by the tests |
-| `thirdparty/` | libdwarf and zlib (submodules), dwarfstack (submodule, fork `jrfonseca/dwarfstack`, branch `drmingw`), zstd (submodule, v1.5.7), libiberty and getoptW (in-tree) |
+| `thirdparty/` | libdwarf and zlib (submodules), dwarfstack (submodule, fork `jrfonseca/dwarfstack`, branch `drmingw`), zstd (submodule), libiberty and getoptW (in-tree) |
 | `tests/` | Unit tests (`test_*.cpp`), driven by CTest |
 | `tests/apps/` | Integration test apps: a separate CMake project, one fault per program |
 | `ci/` | Build and test scripts, shared by GitHub Actions and local use |
@@ -44,7 +44,7 @@ ci/build-clang.sh                    # x86_64 debugger
 TARGETS="x86_64-w64-mingw32-clang i686-w64-mingw32-clang aarch64-w64-mingw32-clang" ci/build-clang.sh
 ```
 
-The aarch64 debugger is tested only on aarch64 hosts, with a native arm64 Wine. On other hosts the scripts build it but don't run its tests.
+The aarch64 debugger is tested only on aarch64 hosts, with a native arm64 Wine. On other hosts the scripts build it but don't run its tests. With `COVERAGE=1` there is no aarch64 target at all.
 
 **Native Windows** (`ci\build.ps1`, needs PowerShell; downloads pinned, checksummed toolchains into `downloads\`):
 
@@ -71,7 +71,7 @@ cmake --build build/mingw64
 | `CI_STAGE` | `apps` (build test apps only), `main` (build and test the debugger against existing app builds), `all` (default) |
 | `TARGETS` | Targets to build and test (see above) |
 | `COVERAGE=1` | Enable gcov coverage and write `coverage.html` into the build directory (not for Release builds) |
-| `PACKAGE=true` | Build the `package` target (a `.7z`). Defaults to `$CI`. |
+| `PACKAGE=true` | Build the `package` target (a `.7z`). Defaults to `$CI`. Only `ci/build-clang.sh` and `ci/build.ps1` package; `ci/build.sh` never does. |
 | `BUILD_DIR` | Defaults to `$PWD/build` |
 | `WINE` | Defaults to `which wine` |
 | `CMAKE_BUILD_TYPE` | Defaults to `Debug`. `Release` for a tag push in GitHub Actions. |
@@ -122,13 +122,20 @@ python3 tests/check_dynamic_linkage.py --objdump=x86_64-w64-mingw32-objdump --va
 
 ## CI (GitHub Actions)
 
-`.github/workflows/build.yml` is the only workflow.
+Workflows:
+
+- `build.yml`: lint, build and test, release. Described below.
+- `renovate.yml`: monthly, opens PRs for new release tags of zlib, libdwarf and zstd (`renovate.json`). Its submodule updater needs every submodule to stay `shallow = true` in `.gitmodules`.
+- `submodule-updates.yml`: monthly, opens an issue per new submodule release (`ci/check-submodule-updates.sh`).
+- Dependabot (`.github/dependabot.yml`) bumps GitHub Actions and pre-commit hooks monthly.
+
+`build.yml`:
 
 - **Triggers:** every push (any branch), every pull request, and a monthly schedule.
 - **Concurrency:** grouped by workflow and ref, with `cancel-in-progress: true`. Tags each get their own group, so a later push can't cancel a release.
-- **Jobs:** `apps-native` (Windows) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-cross-gcc`, `build-cross-clang`, and `build-arm64-native` (Ubuntu arm64, Debian testing container, Wine 11) download every app build and test the debugger against all of them.
+- **Jobs:** `checks` runs `pre-commit run --all-files` (see Code style). `apps-native` (Windows) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-cross-gcc`, `build-cross-clang`, and `build-arm64-native` (Ubuntu arm64, Debian testing container, Wine 11) download every app build and test the debugger against all of them.
 - **Coverage:** only `build-native (mingw64)` uploads to Codecov (`codecov.yml`, status checks informational only). It runs gcovr with `--exclude-unreachable-branches --exclude-throw-branches`.
-- **Release:** a tag push (`refs/tags/*`) makes a Release build, waits for every build job, then runs the release job. That job checks the tag against `VERSION` in `CMakeLists.txt` and publishes the GitHub release with generated notes. Nothing else is needed.
+- **Release:** a tag push (`refs/tags/*`) makes a Release build, waits for `checks` and every build job, then runs the release job. That job checks the tag against `VERSION` in `CMakeLists.txt` and publishes the GitHub release with generated notes. Nothing else is needed.
 
 To cut a release:
 
@@ -140,20 +147,21 @@ To cut a release:
 1. **No `libwinpthread-1.dll`.** Use Win32 threads only. `cmake/CheckDependencies.cmake` fails the build if any binary imports `libwinpthread`, `libgcc`, `libstdc++`, or `libssp`.
 2. **No direct `dbghelp.dll` imports.** Code links `mgwhelp_implib` (the `mgwhelp.dll` import library) and includes `<dbghelp.h>` only for declarations. Only `src/mgwhelp` itself links `dbghelp.dll`, from `WINDBG_DIR`.
 3. **Static linking.** Binaries use `-static`, plus `-static-libgcc` and `-static-libstdc++` for GCC. No MinGW runtime DLLs in the dependency tree.
-4. **`-fno-omit-frame-pointer`** on the test apps (set in `tests/apps/CMakeLists.txt`), so stack unwinding works in the tests.
+4. **`-fno-omit-frame-pointer`** on the test apps' Debug and RelWithDebInfo builds (set in `tests/apps/CMakeLists.txt`), so stack unwinding works in the tests.
 5. **32-bit import libraries.** On i686 GCC builds, `src/mgwhelp` and `src/exchndl` generate their import libraries with `dlltool --kill-at`.
 6. **No `-gdwarf-aranges`.** mgwhelp finds symbols and lines without `.debug_aranges`, and Clang emits none by default. `test_mgwhelp_noaranges` and the Clang test apps cover this path, so don't add the flag.
 
 ## Code style
 
-- **Formatting:** clang-format, config `src/.clang-format` (LLVM-based, 100 columns, Allman braces, `SortIncludes: false`, right-aligned pointers). Run `ci/run-clang-format.sh`.
+- **Formatting:** clang-format, config `src/.clang-format` (LLVM-based, 100 columns, braces on their own line only after function definitions, `SortIncludes: false`, right-aligned pointers). Run `clang-format -i` on the files you change.
 - **Don't run `ci/run-clang-format.sh` on existing code.** It reformats all of `src/`. Put formatting changes in their own commit.
+- **pre-commit:** `.pre-commit-config.yaml` runs whitespace/EOF fixers, codespell (exceptions in `.codespell-ignore.txt`), shellcheck (errors only) and actionlint (`.github/actionlint.yaml`). Run `pipx run pre-commit run --all-files`; CI's `checks` job runs the same. `thirdparty/` is excluded. clang-format and clang-tidy are not in it yet.
 - **Static analysis:** clang-tidy config `.clang-tidy`, run with `ci/run-clang-tidy.py`.
 - **Indentation:** 4 spaces for C, C++, Python and CMake; tabs in `.def` files. `.editorconfig` is the source of truth.
 
 ## Working in this repo
 
 - Keep commits small, one concern each. Mass reformatting gets its own commit.
-- Don't commit build output (`build/`, `downloads/`, `*.dll`, `*.exe`, `*.dmp` are git-ignored) or `*.rpt`.
-- Tests that depend on the desktop, windows, or Wine timing are the flaky ones. The Save As UI check in `tests/test_drmingw.cpp` (`TEST_SAVE_AS`) was flaky on native Windows and was re-enabled in `d6a52e1`, with retries and a 5-second timeout per attempt. Its comment there is stale.
+- Don't commit build output (`build/`, `downloads/`, `*.dll`, `*.exe`, `*.dmp` and `*.RPT` are git-ignored).
+- Tests that depend on the desktop, windows, or Wine timing are the flaky ones. The Save As UI check in `tests/test_drmingw.cpp` (`TEST_SAVE_AS`) was flaky on native Windows and was re-enabled in `d6a52e1`, with retries and a 5-second timeout per attempt.
 - The `ci/` scripts are the source of truth for how CI builds. If CI and these notes disagree, trust the scripts and fix this file.
