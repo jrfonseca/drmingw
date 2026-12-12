@@ -1,8 +1,7 @@
 name: renovate
 
-# Trial: opens PRs for new submodule releases, against the renovate-trial branch
-# only, so main isn't touched. The config is read from renovate.json on this
-# branch, and passed inline, because Renovate otherwise reads it from main.
+# Trial: runs the Renovate container directly, as the reference Forgejo setup does.
+# Opens PRs against renovate-trial only, so main isn't touched.
 
 on:
   push:
@@ -16,38 +15,23 @@ permissions: {}
 jobs:
   renovate:
     runs-on: ubuntu-26.04
+    container:
+      image: ghcr.io/renovatebot/renovate@sha256:5dacf9cbea381b9861468c9f23198b7067ceef6d15e74c1667f7120b7ec5751f
+      options: --tmpfs /tmp:exec
     steps:
     - uses: actions/checkout@v6
       with:
         fetch-depth: 1
-        submodules: recursive
-    - name: Check target commits before a full fetch
-      run: |
-        check() {
-          for pair in thirdparty/zlib:99623ef7097352da7993ba614161fd6a311e046e \
-                      thirdparty/zstd:916e8e70b33317d469a41ee837e47317807815c8 \
-                      thirdparty/libdwarf:9fe92456533379acb87f11ce6fe00ff9f7bfbe18; do
-            path=${pair%%:*}; hash=${pair#*:}
-            if git -C "$path" cat-file -e "$hash^{commit}" 2>/dev/null; then
-              echo "$path $hash present"
-            else
-              echo "$path $hash MISSING"
-            fi
-          done
-        }
-        echo "== before"; check
-        for path in thirdparty/zlib thirdparty/zstd thirdparty/libdwarf; do
-          git -C "$path" fetch --unshallow --tags --prune origin 2>/dev/null || git -C "$path" fetch --tags --prune origin
-        done
-        echo "== after full fetch"; check
-    - name: Read the Renovate config
-      run: echo "RENOVATE_CONFIG=$(jq -c . renovate.json)" >> "$GITHUB_ENV"
-    - uses: renovatebot/github-action@v48.0.2
-      with:
-        token: ${{ secrets.RENOVATE_TOKEN }}
+    - name: Renovate
       env:
+        LOG_LEVEL: debug
+        RENOVATE_PLATFORM: github
+        RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
         RENOVATE_REPOSITORIES: jrfonseca/drmingw
         RENOVATE_BASE_BRANCHES: renovate-trial
         RENOVATE_ONBOARDING: 'false'
         RENOVATE_REQUIRE_CONFIG: optional
-        LOG_LEVEL: debug
+        RENOVATE_GIT_AUTHOR: 'Renovate Bot <renovate@localhost>'
+      run: |
+        export RENOVATE_CONFIG="$(cat renovate.json)"
+        renovate
