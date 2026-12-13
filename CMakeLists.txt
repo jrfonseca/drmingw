@@ -53,9 +53,28 @@ include (CheckCXXCompilerFlag)
 # Adjust warnings
 add_compile_options (
     -Wall
+    -Wextra
+    # Win32 callbacks often ignore parameters, libdwarf adds struct members
+    # over time, and GetProcAddress results must be cast, so these would be
+    # noise.
+    -Wno-unused-parameter
+    -Wno-missing-field-initializers
+    -Wno-cast-function-type
     $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration>
     $<$<COMPILE_LANGUAGE:C>:-Werror=missing-prototypes>
 )
+
+# Treat warnings as errors in CI, but not locally, where compilers vary, nor
+# in Release builds (tag pushes), so a new warning can't block a release.
+if (DEFINED ENV{CI} AND NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+    set (_werror_default ON)
+else ()
+    set (_werror_default OFF)
+endif ()
+option (ENABLE_WERROR "Treat compiler warnings as errors" ${_werror_default})
+if (ENABLE_WERROR)
+    add_compile_options (-Werror)
+endif ()
 
 # Disable strict aliasing rules
 add_compile_options (-fno-strict-aliasing)

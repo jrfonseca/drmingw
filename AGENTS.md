@@ -154,6 +154,7 @@ To cut a release:
 
 - **Formatting is not enforced.** `src/.clang-format` (LLVM-based, 100 columns, braces on their own line only after function definitions, `SortIncludes: false`, right-aligned pointers) is there for editors. Format only the lines you change (`git clang-format`), and never reformat whole files or `src/`: much of it doesn't match the config.
 - **pre-commit:** `.pre-commit-config.yaml` has style hooks (whitespace/EOF fixers, codespell with exceptions in `.codespell-ignore.txt`) and code hooks (`check-yaml`, `check-merge-conflict`, shellcheck at warning level, actionlint with `.github/actionlint.yaml`). Run `pipx run pre-commit run --all-files` locally, which fixes the style ones. CI's `checks` job skips the style hooks (`SKIP` in `build.yml`), so it only fails on code errors. `thirdparty/` is excluded.
+- **Warnings:** `-Wall -Wextra`, minus `unused-parameter`, `missing-field-initializers` and `cast-function-type` (top-level `CMakeLists.txt`; not applied to `thirdparty/`). `ENABLE_WERROR` makes them errors; it defaults to on when `CI` is set, except for Release builds. Fix new warnings rather than silencing them.
 - **Static analysis:** clang-tidy config `.clang-tidy`, run with `ci/run-clang-tidy.py`.
 - **Indentation:** 4 spaces for C, C++, Python and CMake; tabs in `.def` files. `.editorconfig` is the source of truth.
 

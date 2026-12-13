@@ -370,7 +370,7 @@ wmain(int argc, wchar_t **argv)
                 Usage();
                 return 0;
             }
-            /* fall-trhough */
+            [[fallthrough]];
         default:
             opt = -1;
             break;

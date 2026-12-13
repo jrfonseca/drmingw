@@ -116,7 +116,7 @@ wmain(int argc, wchar_t **argv)
             break;
         case L'?':
             fwprintf(stderr, L"error: invalid option `%lc`\n", optopt);
-            /* pass-through */
+            [[fallthrough]];
         default:
             usage(argv[0]);
             return EXIT_FAILURE;

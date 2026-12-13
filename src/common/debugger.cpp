@@ -489,7 +489,7 @@ getThreadContext(HANDLE hProcess, HANDLE hThread, PCONTEXT pContext)
  * member, and wrongly places MINIDUMP_CALLBACK_OUTPUT::Status outside the
  * union, so declare the relevant layouts as per Windows SDK.
  */
-#include <pshpack4.h>
+#pragma pack(push, 4)
 struct DUMP_READ_MEMORY_FAILURE_INPUT {
     ULONG ProcessId;
     HANDLE ProcessHandle;
@@ -498,7 +498,7 @@ struct DUMP_READ_MEMORY_FAILURE_INPUT {
     ULONG Bytes;
     HRESULT FailureStatus;
 };
-#include <poppack.h>
+#pragma pack(pop)
 
 static_assert(offsetof(DUMP_READ_MEMORY_FAILURE_INPUT, Offset) ==
                   offsetof(MINIDUMP_CALLBACK_INPUT, Thread),
