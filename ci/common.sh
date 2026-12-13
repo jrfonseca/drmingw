@@ -1,6 +1,8 @@
 # shellcheck shell=bash
-# Run tests in parallel, unless told otherwise
-export CTEST_PARALLEL_LEVEL=${CTEST_PARALLEL_LEVEL:-$(getconf _NPROCESSORS_ONLN)}
+#
+# Shared by the ci/*.sh build scripts, which source it from the repository
+# root.  To set up the environment by hand, source ci/setenv.sh instead.
+#
 
 cmake_ () {
 	set +x
@@ -84,42 +86,14 @@ PACKAGE=${PACKAGE:-${CI:-}}
 
 
 #
-# Setup WINE
+# BUILD_DIR, Wine, and llvm-mingw's PATH
 #
 
-if [ "$CI_STAGE" = apps ]
-then
-	# Not needed to build the test apps
-	WINE=
-else
-	WINE=${WINE:-$(which wine)}
-fi
+. "$(dirname "${BASH_SOURCE[0]}")/setenv.sh" || exit 1
 
 xwfb_run() {
 	"$(dirname "${BASH_SOURCE[0]}")/headless.sh" "$@"
 }
-
-BUILD_DIR=${BUILD_DIR:-$PWD/build}
-
-mkdir -p $BUILD_DIR
-
-if [ -n "$WINE" ]
-then
-	$WINE --version
-
-	# Prevent Gecko/Mono installation dialogues
-	# https://forum.winehq.org/viewtopic.php?f=2&t=16320#p78458
-	export WINEDLLOVERRIDES="mscoree,mshtml="
-
-	export WINEPREFIX=$BUILD_DIR/wine
-	if ! test -d $WINEPREFIX
-	then
-		xwfb_run $WINE wineboot.exe --init
-		$WINE reg.exe ADD 'HKCU\Software\Wine\winedbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f
-	fi
-
-	export WINEDEBUG="${WINEDEBUG:--all,+debugstr}"
-fi
 
 
 CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:-Debug}

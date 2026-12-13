@@ -22,7 +22,8 @@ test -d downloads/$llvm_basename || tar -xJf downloads/$llvm_archive -C download
 rm -f downloads/llvm-mingw
 ln -sf $llvm_basename downloads/llvm-mingw
 
-export PATH="$PWD/downloads/llvm-mingw/bin:$PATH"
+# Again, now that there is a downloads/llvm-mingw to add to PATH
+. ci/setenv.sh || exit 1
 
 
 #
