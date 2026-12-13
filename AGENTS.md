@@ -127,7 +127,7 @@ Workflows:
 
 - `build.yml`: lint, build and test, release. Described below.
 - `renovate.yml`: monthly, opens PRs for new release tags of zlib, libdwarf and zstd (`renovate.json`). Its submodule updater needs every submodule to stay `shallow = true` in `.gitmodules`.
-- Dependabot (`.github/dependabot.yml`) bumps GitHub Actions and pre-commit hooks monthly.
+- Dependabot (`.github/dependabot.yml`) bumps GitHub Actions and pre-commit hooks monthly. `dependabot-auto-merge.yml` auto-merges its PRs (squash) once the checks required by the `main` ruleset pass, unless one includes a major version update. Repository admins bypass that ruleset, so pushing straight to `main` still works.
 
 `build.yml`:
 

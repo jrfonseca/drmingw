@@ -1,0 +1,26 @@
+# Auto-merge Dependabot's PRs once the checks the "main" ruleset requires
+# pass, unless the PR includes a major version update, which waits for review.
+# Dependabot groups each ecosystem's updates into one PR, and update-type is
+# the highest of them.
+name: dependabot-auto-merge
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+    - id: metadata
+      uses: dependabot/fetch-metadata@v3
+    - if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+      run: gh pr merge --auto --squash "$PR_URL"
+      env:
+        PR_URL: ${{ github.event.pull_request.html_url }}
+        GH_TOKEN: ${{ github.token }}
