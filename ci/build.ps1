@@ -56,11 +56,12 @@ if (!(Test-Path $MINGW_ARCHIVE -PathType Leaf)) {
 }
 New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
 $buildRoot = Convert-Path $buildRoot
-New-Item -ItemType Directory -Force -Path "$buildRoot\toolchain" | Out-Null
-$toolchain = "$buildRoot\toolchain\$target"
+New-Item -ItemType Directory -Force -Path 'downloads\toolchain' | Out-Null
+$toolchainRoot = Convert-Path 'downloads\toolchain'
+$toolchain = "$toolchainRoot\$target"
 if (!(Test-Path $toolchain -PathType Container)) {
     Write-Host "Extracting $MINGW_ARCHIVE to $toolchain ..."
-    Exec { 7z x -y "-o$buildRoot\toolchain" $MINGW_ARCHIVE | Out-Null }
+    Exec { 7z x -y "-o$toolchainRoot" $MINGW_ARCHIVE | Out-Null }
 }
 $Env:Path = "$toolchain\bin;$Env:Path"
 (Get-Command 'g++.exe').Source
