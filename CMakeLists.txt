@@ -172,23 +172,14 @@ enable_testing ()
 # Many tests, and the test apps, are driven by Python scripts.
 find_package (Python3 COMPONENTS Interpreter REQUIRED)
 
-# How many tests the check target runs in parallel: CTEST_PARALLEL_LEVEL when
-# first configured, or else the number of CPUs.
-if (NOT "$ENV{CTEST_PARALLEL_LEVEL}" STREQUAL "")
-    set (_ctest_parallel_level "$ENV{CTEST_PARALLEL_LEVEL}")
-else ()
-    cmake_host_system_information (RESULT _ctest_parallel_level QUERY NUMBER_OF_LOGICAL_CORES)
-endif ()
-set (CTEST_PARALLEL_LEVEL "${_ctest_parallel_level}" CACHE STRING "Number of tests the check target runs in parallel")
-
 if (CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
     add_custom_target (check)
 elseif (DEFINED CMAKE_BUILD_TYPE)
     # Single configuration
-    add_custom_target (check COMMAND ${CMAKE_CTEST_COMMAND} --parallel ${CTEST_PARALLEL_LEVEL} --output-on-failure USES_TERMINAL)
+    add_custom_target (check COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure USES_TERMINAL)
 else ()
     # Multiple configuration
-    add_custom_target (check COMMAND ${CMAKE_CTEST_COMMAND} -C "$<CONFIG>" --parallel ${CTEST_PARALLEL_LEVEL} --output-on-failure USES_TERMINAL)
+    add_custom_target (check COMMAND ${CMAKE_CTEST_COMMAND} -C "$<CONFIG>" --output-on-failure USES_TERMINAL)
 endif ()
 
 include_directories (${CMAKE_CURRENT_SOURCE_DIR}/include)

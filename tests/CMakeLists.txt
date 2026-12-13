@@ -539,16 +539,6 @@ if (CMAKE_CROSSCOMPILING_EMULATOR)
         if (NOT WINESERVER_PROGRAM)
             find_program (WINESERVER_PROGRAM wineserver)
         endif ()
-
-        # The Wine prefix the tests run in, whatever the environment ctest
-        # runs in: WINEPREFIX when first configured (ci/setenv.sh sets it), or
-        # else one in the build tree, rather than ~/.wine.
-        if (NOT "$ENV{WINEPREFIX}" STREQUAL "")
-            set (_wineprefix "$ENV{WINEPREFIX}")
-        else ()
-            set (_wineprefix "${CMAKE_BINARY_DIR}/wine")
-        endif ()
-        set (WINEPREFIX "${_wineprefix}" CACHE PATH "Wine prefix to run the tests in")
     endif ()
 endif ()
 
@@ -557,12 +547,10 @@ if (WINESERVER_PROGRAM)
 
     # Start a persistent server, and run a process, to start Wine's services,
     # with standard handles redirected, so that CTest doesn't wait for them.
-    # The process disables Wine's crash dialog, which would otherwise stall
-    # the tests that crash, and, if the prefix is new, Wine creates it first.
     add_test (
         NAME wineserver_start
-        COMMAND sh -c "{ mkdir -p \"$WINEPREFIX\" && \"$0\" -p && \"$1\" reg.exe ADD \"$2\" /v ShowCrashDialog /t REG_DWORD /d 0 /f ; } </dev/null >/dev/null 2>&1 ; true"
-            ${WINESERVER_PROGRAM} ${WINE_PROGRAM} "HKCU\\Software\\Wine\\winedbg"
+        COMMAND sh -c "{ \"$0\" -p && \"$1\" cmd.exe /c exit ; } </dev/null >/dev/null 2>&1 ; true"
+            ${WINESERVER_PROGRAM} ${WINE_PROGRAM}
     )
     set_tests_properties (wineserver_start PROPERTIES FIXTURES_SETUP wineserver)
 
@@ -583,11 +571,3 @@ endif ()
 
 get_property (ALL_TESTS DIRECTORY PROPERTY TESTS)
 set_tests_properties (${ALL_TESTS} PROPERTIES TIMEOUT 300)
-
-if (WINEPREFIX)
-    # Prevent Gecko/Mono installation dialogues, when Wine creates the prefix
-    # https://forum.winehq.org/viewtopic.php?f=2&t=16320#p78458
-    set_tests_properties (${ALL_TESTS} PROPERTIES
-        ENVIRONMENT_MODIFICATION "WINEPREFIX=set:${WINEPREFIX};WINEDLLOVERRIDES=set:mscoree,mshtml="
-    )
-endif ()
