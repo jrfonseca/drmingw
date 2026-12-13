@@ -82,17 +82,17 @@ cmake --build build/mingw64
 
 ### Running the tests
 
-The build scripts run the tests. To run them again, first source `ci/setenv.sh` in your shell, which sets the environment the scripts use (`BUILD_DIR`, Wine's `WINEPREFIX` and others, and llvm-mingw in `PATH`):
+The build scripts run the tests. To run them again, from any shell:
 
 ```sh
-. ci/setenv.sh
 ci/headless.sh cmake --build build/mingw64 --target check     # unit tests, preferred
 ci/headless.sh ctest --test-dir build/mingw64 --output-on-failure
 ci/headless.sh ctest --test-dir build/mingw64 -L apps -R stack_overflow --output-on-failure   # integration tests, filtered
 ```
 
 - Run tests that create windows or message boxes under `ci/headless.sh`. It starts an Xwayland/Weston display (needs `xwayland-run`) for the command, so each invocation gets its own display.
-- `ci/setenv.sh` creates a Wine prefix at `$BUILD_DIR/wine` (runs `wineboot --init` on first use, and sets `ShowCrashDialog=0`). Use that prefix; don't use `~/.wine`, which is what Wine falls back to without it. It can be sourced from any directory, more than once, and returns rather than exits on errors. `ci/common.sh` (sourced by the build scripts, from the repository root) sources it.
+- Build trees cache what the tests need from the environment, when first configured: the Wine prefix (`WINEPREFIX`, default `$BUILD_DIR/wine` as the scripts set it, or else `wine/` in the build tree; never `~/.wine`), which every test runs in, and `CTEST_PARALLEL_LEVEL`, for the `check` target. Change them with `cmake -D`. The `wineserver_start` test fixture creates the prefix if missing and sets `ShowCrashDialog=0`.
+- To run other commands in the scripts' environment (e.g., `wine` itself, `run-clang-tidy`, or `ctest` with `WINEDEBUG=-all,+debugstr`), source `ci/setenv.sh`. It sets `BUILD_DIR`, `CTEST_PARALLEL_LEVEL`, Wine's environment (creating the prefix on first use), and llvm-mingw in `PATH`. It can be sourced from any directory, more than once, and returns rather than exits on errors. `ci/common.sh` (sourced by the build scripts, from the repository root) sources it.
 - The Clang toolchain files refer to `downloads/llvm-mingw`'s tools by absolute path, so Clang build trees don't need it in `PATH`. Build trees configured before that change do: delete them, or reconfigure with `cmake --fresh`.
 - `tests/test_catchsegv.py` runs natively and runs Windows executables through `CMAKE_CROSSCOMPILING_EMULATOR` itself.
 - On Windows, CTest's `apps` label runs through `ci\spawndesk.py`, which launches on a hidden desktop.
