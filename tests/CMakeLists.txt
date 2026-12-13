@@ -19,6 +19,9 @@ target_link_libraries (test_common
 if (ENABLE_COVERAGE)
     target_link_options (test_common PRIVATE --coverage)
 endif ()
+if (ENABLE_ASAN)
+    target_link_options (test_common PRIVATE -fsanitize=address)
+endif ()
 add_dependencies (check test_common)
 add_test (
     NAME test_common
@@ -310,6 +313,11 @@ add_executable (test_exchndl_dynamic_unicode
     test_exchndl_dynamic_unicode.cpp
 )
 target_link_libraries (test_exchndl_dynamic_unicode shlwapi)
+if (ENABLE_ASAN)
+    # Load the ASan runtime at startup, as loading it with exchndl.dll later
+    # drops the unhandled exception filter set before.
+    target_link_options (test_exchndl_dynamic_unicode PRIVATE -fsanitize=address)
+endif ()
 add_dependencies (test_exchndl_dynamic_unicode exchndl)
 add_dependencies (check test_exchndl_dynamic_unicode)
 add_test (
@@ -330,6 +338,11 @@ add_executable (test_exchndl_dynamic_ansi
     test_exchndl_dynamic_ansi.cpp
 )
 target_link_libraries (test_exchndl_dynamic_ansi shlwapi)
+if (ENABLE_ASAN)
+    # Load the ASan runtime at startup, as loading it with exchndl.dll later
+    # drops the unhandled exception filter set before.
+    target_link_options (test_exchndl_dynamic_ansi PRIVATE -fsanitize=address)
+endif ()
 add_dependencies (test_exchndl_dynamic_ansi exchndl)
 add_dependencies (check test_exchndl_dynamic_ansi)
 add_test (

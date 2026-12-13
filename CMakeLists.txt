@@ -13,6 +13,7 @@ project (drmingw
 
 
 option (ENABLE_COVERAGE "Enable code coverage." OFF)
+option (ENABLE_ASAN "Build src/ with AddressSanitizer (Clang)." OFF)
 
 
 ##############################################################################

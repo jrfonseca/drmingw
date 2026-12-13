@@ -97,6 +97,25 @@ ci/headless.sh ctest --test-dir build/mingw64 -L apps -R stack_overflow --output
 - `tests/test_catchsegv.py` runs natively and runs Windows executables through `CMAKE_CROSSCOMPILING_EMULATOR` itself.
 - On Windows, CTest's `apps` label runs through `ci\spawndesk.py`, which launches on a hidden desktop.
 
+### AddressSanitizer (manual runs)
+
+`-DENABLE_ASAN=ON` builds `src/` with ASan (Clang only; tried on x86_64), and copies the ASan runtime DLLs from llvm-mingw into `bin/`. The tests and `thirdparty/` aren't instrumented. CI doesn't run it.
+
+```sh
+. ci/setenv.sh
+cmake -S . -B build/asan-x86_64 -G Ninja --toolchain ci/toolchain/x86_64-w64-mingw32-clang.cmake \
+    -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_ASAN=ON "-DTEST_APPS=..."
+cmake --build build/asan-x86_64
+export ASAN_OPTIONS=handle_segv=0 WINEDEBUG=-all CTEST_PARALLEL_LEVEL=1
+systemd-run --user --scope -p MemoryMax=20G -p MemorySwapMax=0 --setenv=ASAN_OPTIONS --setenv=WINEDEBUG \
+    --setenv=WINEPREFIX --setenv=CTEST_PARALLEL_LEVEL ci/headless.sh ctest --test-dir build/asan-x86_64 -j1
+```
+
+- **Memory:** each ASan process takes about 4.2 GB under Wine, and the JIT tests run two or three at once, so run one test at a time, inside a memory cap so that an overshoot kills only the tests. On 2026-12-13, `-j8` used up the machine's 31 GB, and the out-of-memory killer brought down the desktop session; `-j3` went past 20 GB.
+- **`handle_segv=0`:** otherwise ASan, rather than exchndl or the debugger, handles the test helpers' deliberate crashes. ASan still reports memory errors.
+- **`WINEDEBUG=-all`:** with `ci/setenv.sh`'s default `+debugstr`, ASan binaries overflow the stack at startup.
+- **Linked with ASan:** test programs that link an instrumented static library (`test_common`), or that `LoadLibrary` an instrumented DLL (`test_exchndl_dynamic_*`). Loading the ASan runtime after startup drops the unhandled exception filter the program set before.
+
 ### Test apps (integration tests)
 
 The apps in `tests/apps/` are built separately and tested by the main build:
