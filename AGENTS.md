@@ -72,6 +72,7 @@ cmake --build build/mingw64
 | `TARGETS` | Targets to build and test (see above) |
 | `COVERAGE=1` | Enable gcov coverage and write `coverage.html` into the build directory (not for Release builds) |
 | `PACKAGE=true` | Build the `package` target (a `.7z`). Defaults to `$CI`. Only `ci/build-clang.sh` and `ci/build.ps1` package; `ci/build.sh` never does. |
+| `CLANG_TIDY=false` | Skip clang-tidy in `ci/build-clang.sh`, which otherwise runs it on each build |
 | `BUILD_DIR` | Defaults to `$PWD/build` |
 | `WINE` | Defaults to `which wine` |
 | `CMAKE_BUILD_TYPE` | Defaults to `Debug`. `Release` for a tag push in GitHub Actions. |
@@ -155,7 +156,7 @@ To cut a release:
 - **Formatting is not enforced.** `src/.clang-format` (LLVM-based, 100 columns, braces on their own line only after function definitions, `SortIncludes: false`, right-aligned pointers) is there for editors. Format only the lines you change (`git clang-format`), and never reformat whole files or `src/`: much of it doesn't match the config.
 - **pre-commit:** `.pre-commit-config.yaml` has style hooks (whitespace/EOF fixers, codespell with exceptions in `.codespell-ignore.txt`) and code hooks (`check-yaml`, `check-merge-conflict`, shellcheck at warning level, actionlint with `.github/actionlint.yaml`). Run `pipx run pre-commit run --all-files` locally, which fixes the style ones. CI's `checks` job skips the style hooks (`SKIP` in `build.yml`), so it only fails on code errors. `thirdparty/` is excluded.
 - **Warnings:** `-Wall -Wextra`, minus `unused-parameter`, `missing-field-initializers` and `cast-function-type` (top-level `CMakeLists.txt`; not applied to `thirdparty/`). `ENABLE_WERROR` makes them errors; it defaults to on when `CI` is set, except for Release builds. Fix new warnings rather than silencing them.
-- **Static analysis:** clang-tidy config `.clang-tidy`, run with `ci/run-clang-tidy.py`.
+- **Static analysis:** clang-tidy, from the pinned llvm-mingw, with the bug-finding checks in `.clang-tidy` (the Clang Static Analyzer and most of `bugprone-*`; findings are errors). `ci/build-clang.sh` runs `ci/run-clang-tidy.sh` on every build, so the `build-cross-clang` and `build-arm64-native` jobs check x86_64, i686 and aarch64. It takes seconds. Fix findings, or drop a check from `.clang-tidy` if it only flags style or Win32 idioms; don't add NOLINT comments for those.
 - **Indentation:** 4 spaces for C, C++, Python and CMake; tabs in `.def` files. `.editorconfig` is the source of truth.
 
 ## Working in this repo

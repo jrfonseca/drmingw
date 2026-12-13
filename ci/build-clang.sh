@@ -42,6 +42,10 @@ fi
 # both the i686 and the x86_64 apps.  The aarch64 one is tested only on
 # aarch64 hosts, with arm64 Wine (e.g., on GitHub's arm64 runners.)
 targets=${TARGETS:-x86_64-w64-mingw32-clang}
+
+# Run clang-tidy on each build, unless CLANG_TIDY=false.  It uses the pinned
+# llvm-mingw, so it finds the same as CI.
+CLANG_TIDY=${CLANG_TIDY:-true}
 for target in $targets
 do
 	case " $all_targets " in
@@ -102,7 +106,7 @@ do
 		;;
 	esac
 
-	cmake_ -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps"
+	cmake_ -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 	coverage_reset $BUILD_DIR/$target
 	build_targets="--target all --target check"
 	if [ "$PACKAGE" = true ]
@@ -113,6 +117,11 @@ do
 	xwfb_run cmake --build $BUILD_DIR/$target $build_targets || status=1
 
 	coverage_report $BUILD_DIR/$target "llvm-cov gcov"
+
+	if [ "$CLANG_TIDY" = true ]
+	then
+		ci/run-clang-tidy.sh $BUILD_DIR/$target || status=1
+	fi
 done
 
 if [ "$status" -ne "0" ]

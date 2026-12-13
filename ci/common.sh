@@ -7,13 +7,13 @@ cmake_ () {
 	test "$1" = "-B"
 	if test -f "$2/CMakeCache.txt"
 	then
-		# Reconfigure existing build trees only if ENABLE_COVERAGE or
-		# TEST_APPS changed
+		# Reconfigure existing build trees only if ENABLE_COVERAGE,
+		# TEST_APPS or CMAKE_EXPORT_COMPILE_COMMANDS changed
 		local arg name value
 		for arg in "$@"
 		do
 			case "$arg" in
-			-DENABLE_COVERAGE=*|-DTEST_APPS=*)
+			-DENABLE_COVERAGE=*|-DTEST_APPS=*|-DCMAKE_EXPORT_COMPILE_COMMANDS=*)
 				name=${arg#-D}
 				name=${name%%=*}
 				value=${arg#*=}

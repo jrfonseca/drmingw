@@ -330,7 +330,8 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
         PFN_GETPROCESSINFORMATION pfnGetProcessInformation =
             (PFN_GETPROCESSINFORMATION)GetProcAddress(hKernelModule, "GetProcessInformation");
         assert(pfnGetProcessInformation != nullptr);
-        PROCESS_MACHINE_INFORMATION processMachineInfo = { 0 };
+        PROCESS_MACHINE_INFORMATION processMachineInfo;
+        ZeroMemory(&processMachineInfo, sizeof processMachineInfo);
         if (pfnGetProcessInformation(hProcess, ProcessMachineTypeInfo, &processMachineInfo, sizeof processMachineInfo)) {
             processArch = processMachineInfo.ProcessMachine;
         } else {

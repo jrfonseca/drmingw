@@ -434,7 +434,8 @@ readUtf16File(const wchar_t *szFileName)
         if (dwSize != INVALID_FILE_SIZE) {
             text.resize(dwSize / sizeof(wchar_t));
             DWORD dwRead = 0;
-            if (!ReadFile(hFile, &text[0], DWORD(text.size() * sizeof(wchar_t)), &dwRead, NULL)) {
+            const size_t cbText = text.size() * sizeof(wchar_t);
+            if (!ReadFile(hFile, &text[0], DWORD(cbText), &dwRead, NULL)) {
                 dwRead = 0;
             }
             text.resize(dwRead / sizeof(wchar_t));
