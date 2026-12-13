@@ -132,7 +132,7 @@ Workflows:
 
 - **Triggers:** every push (any branch), every pull request, and a monthly schedule.
 - **Concurrency:** grouped by workflow and ref, with `cancel-in-progress: true`. Tags each get their own group, so a later push can't cancel a release.
-- **Jobs:** `checks` runs `pre-commit run --all-files` (see Code style). `apps-native` (Windows) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-cross-gcc`, `build-cross-clang`, and `build-arm64-native` (Ubuntu arm64, Debian testing container, Wine 11) download every app build and test the debugger against all of them.
+- **Jobs:** `checks` runs `pre-commit run --all-files` without the style hooks (see Code style). `apps-native` (Windows) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-cross-gcc`, `build-cross-clang`, and `build-arm64-native` (Ubuntu arm64, Debian testing container, Wine 11) download every app build and test the debugger against all of them.
 - **Coverage:** only `build-native (mingw64)` uploads to Codecov (`codecov.yml`, status checks informational only). It runs gcovr with `--exclude-unreachable-branches --exclude-throw-branches`.
 - **Release:** a tag push (`refs/tags/*`) makes a Release build, waits for `checks` and every build job, then runs the release job. That job checks the tag against `VERSION` in `CMakeLists.txt` and publishes the GitHub release. Its notes are the commits since the previous tag (`ci/release-notes.sh`), followed by GitHub's list of merged pull requests. Nothing else is needed.
 
@@ -152,15 +152,14 @@ To cut a release:
 
 ## Code style
 
-- **Formatting:** clang-format, config `src/.clang-format` (LLVM-based, 100 columns, braces on their own line only after function definitions, `SortIncludes: false`, right-aligned pointers). Run `clang-format -i` on the files you change.
-- **Don't run `ci/run-clang-format.sh` on existing code.** It reformats all of `src/`. Put formatting changes in their own commit.
-- **pre-commit:** `.pre-commit-config.yaml` runs whitespace/EOF fixers, codespell (exceptions in `.codespell-ignore.txt`), shellcheck (warnings and errors) and actionlint (`.github/actionlint.yaml`). Run `pipx run pre-commit run --all-files`; CI's `checks` job runs the same. `thirdparty/` is excluded. clang-format and clang-tidy are not in it yet.
+- **Formatting is not enforced.** `src/.clang-format` (LLVM-based, 100 columns, braces on their own line only after function definitions, `SortIncludes: false`, right-aligned pointers) is there for editors. Format only the lines you change (`git clang-format`), and never reformat whole files or `src/`: much of it doesn't match the config.
+- **pre-commit:** `.pre-commit-config.yaml` has style hooks (whitespace/EOF fixers, codespell with exceptions in `.codespell-ignore.txt`) and code hooks (`check-yaml`, `check-merge-conflict`, shellcheck at warning level, actionlint with `.github/actionlint.yaml`). Run `pipx run pre-commit run --all-files` locally, which fixes the style ones. CI's `checks` job skips the style hooks (`SKIP` in `build.yml`), so it only fails on code errors. `thirdparty/` is excluded.
 - **Static analysis:** clang-tidy config `.clang-tidy`, run with `ci/run-clang-tidy.py`.
 - **Indentation:** 4 spaces for C, C++, Python and CMake; tabs in `.def` files. `.editorconfig` is the source of truth.
 
 ## Working in this repo
 
-- Keep commits small, one concern each. Mass reformatting gets its own commit.
+- Keep commits small, one concern each. No mass reformatting.
 - Don't commit build output (`build/`, `downloads/`, `*.dll`, `*.exe`, `*.dmp` and `*.RPT` are git-ignored).
 - Tests that depend on the desktop, windows, or Wine timing are the flaky ones. The Save As UI check in `tests/test_drmingw.cpp` (`TEST_SAVE_AS`) was flaky on native Windows and was re-enabled in `d6a52e1`, with retries and a 5-second timeout per attempt.
 - The `ci/` scripts are the source of truth for how CI builds. If CI and these notes disagree, trust the scripts and fix this file.

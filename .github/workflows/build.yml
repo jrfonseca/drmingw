@@ -20,7 +20,9 @@ permissions:
   contents: read
 
 jobs:
-  # Linters and formatters, the same as run locally (see .pre-commit-config.yaml)
+  # The pre-commit hooks that catch errors.  The style hooks only run locally,
+  # so that a contributor without the tools isn't blocked, nor is the next push
+  # after a PR with style slips is merged.
   checks:
     runs-on: ubuntu-26.04
     steps:
@@ -33,6 +35,8 @@ jobs:
         path: ~/.cache/pre-commit
         key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
     - name: pre-commit
+      env:
+        SKIP: trailing-whitespace,end-of-file-fixer,mixed-line-ending,codespell
       run: pipx run pre-commit run --all-files --show-diff-on-failure
 
   # The test apps are built by separate jobs, whose artifacts every build job

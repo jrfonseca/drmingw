@@ -1,5 +1,6 @@
 # Run `pre-commit run --all-files` locally, or `pre-commit install` to run on each commit.
-# CI runs the same command (see .github/workflows/build.yml).
+# CI runs the same command, but skips the style hooks (whitespace, line endings,
+# codespell; see SKIP in .github/workflows/build.yml), which only fix things locally.
 # thirdparty/ holds vendored submodules and is not checked.
 exclude: ^thirdparty/
 
