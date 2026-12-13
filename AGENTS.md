@@ -128,6 +128,7 @@ python3 tests/check_dynamic_linkage.py --objdump=x86_64-w64-mingw32-objdump --va
 Workflows:
 
 - `build.yml`: lint, build and test, release. Described below.
+- `codeql.yml`: CodeQL on every push, pull requests and weekly. C/C++ is analyzed from a traced x86_64 MinGW GCC build, with `thirdparty/` built before tracing starts so that only our code is analyzed; Python and Actions need no build. It replaces the repository's default setup, which must stay off.
 - `renovate.yml`: monthly, opens PRs for new release tags of zlib, libdwarf and zstd (`renovate.json`). Its submodule updater needs every submodule to stay `shallow = true` in `.gitmodules`.
 - Dependabot (`.github/dependabot.yml`) bumps GitHub Actions and pre-commit hooks monthly. `dependabot-auto-merge.yml` auto-merges its PRs (squash) once the checks required by the `main` ruleset pass, unless one includes a major version update. Repository admins bypass that ruleset, so pushing straight to `main` still works.
 

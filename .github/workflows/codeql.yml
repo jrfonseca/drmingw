@@ -1,0 +1,70 @@
+# CodeQL, replacing the default setup, so that C/C++ is analyzed from a real
+# MinGW build (with the Windows headers and our compile flags), rather than
+# from the sources alone.
+name: codeql
+
+# Every push, like build.yml, as changes reach main by fast-forwarding a
+# branch that has passed.
+on:
+  push:
+  pull_request:
+  schedule:
+  - cron: '0 0 * * 1' # weekly
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - language: c-cpp
+          build-mode: manual
+        - language: python
+          build-mode: none
+        - language: actions
+          build-mode: none
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        fetch-depth: 1
+        submodules: ${{ matrix.language == 'c-cpp' && 'recursive' || 'false' }}
+    - if: matrix.language == 'c-cpp'
+      uses: ./.github/actions/apt-get-install
+      timeout-minutes: 15
+      with:
+        packages: mingw-w64 ninja-build cmake
+    # Build thirdparty/ before CodeQL starts tracing, so that only our own
+    # code is extracted and analyzed.
+    - if: matrix.language == 'c-cpp'
+      run: |
+        cmake -S . -B build -G Ninja --toolchain ci/toolchain/x86_64-w64-mingw32-gcc.cmake -DCMAKE_BUILD_TYPE=Debug
+        cmake --build build --target z dwarf libzstd_static libiberty getoptW dwarfstack
+    - uses: github/codeql-action/init@v4
+      with:
+        languages: ${{ matrix.language }}
+        build-mode: ${{ matrix.build-mode }}
+        # This query doesn't know Microsoft's printf size prefixes (%I64x,
+        # %Iu), which msvcrt and our lprintf use, so it only reports false
+        # positives.  GCC's -Wformat checks the narrow format strings with
+        # MinGW's ms_printf rules instead (it can't check wide ones).
+        config: |
+          query-filters:
+          - exclude:
+              id: cpp/wrong-type-format-argument
+    - if: matrix.language == 'c-cpp'
+      run: cmake --build build
+    - uses: github/codeql-action/analyze@v4
+      with:
+        category: /language:${{ matrix.language }}
