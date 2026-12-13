@@ -154,7 +154,7 @@ To cut a release:
 
 - **Formatting:** clang-format, config `src/.clang-format` (LLVM-based, 100 columns, braces on their own line only after function definitions, `SortIncludes: false`, right-aligned pointers). Run `clang-format -i` on the files you change.
 - **Don't run `ci/run-clang-format.sh` on existing code.** It reformats all of `src/`. Put formatting changes in their own commit.
-- **pre-commit:** `.pre-commit-config.yaml` runs whitespace/EOF fixers, codespell (exceptions in `.codespell-ignore.txt`), shellcheck (errors only) and actionlint (`.github/actionlint.yaml`). Run `pipx run pre-commit run --all-files`; CI's `checks` job runs the same. `thirdparty/` is excluded. clang-format and clang-tidy are not in it yet.
+- **pre-commit:** `.pre-commit-config.yaml` runs whitespace/EOF fixers, codespell (exceptions in `.codespell-ignore.txt`), shellcheck (warnings and errors) and actionlint (`.github/actionlint.yaml`). Run `pipx run pre-commit run --all-files`; CI's `checks` job runs the same. `thirdparty/` is excluded. clang-format and clang-tidy are not in it yet.
 - **Static analysis:** clang-tidy config `.clang-tidy`, run with `ci/run-clang-tidy.py`.
 - **Indentation:** 4 spaces for C, C++, Python and CMake; tabs in `.def` files. `.editorconfig` is the source of truth.
 

@@ -28,7 +28,7 @@ repos:
   rev: v0.11.0.1
   hooks:
   - id: shellcheck
-    args: [--severity=error]
+    args: [--severity=warning]
 
 - repo: https://github.com/rhysd/actionlint
   rev: v1.7.12
