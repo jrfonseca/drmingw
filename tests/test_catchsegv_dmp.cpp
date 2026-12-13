@@ -25,6 +25,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 
 #include <windows.h>
@@ -94,7 +95,11 @@ main(int argc, char **argv)
     ULONG cbStream = 0;
     if (MiniDumpReadDumpStream((PVOID)pBase, ExceptionStream, &pDir, &pStream, &cbStream) &&
         cbStream >= sizeof(MINIDUMP_EXCEPTION_STREAM)) {
-        auto pException = static_cast<const MINIDUMP_EXCEPTION_STREAM *>(pStream);
+        // Streams aren't necessarily aligned (e.g., Wine's dbghelp doesn't pad
+        // them), so copy them out rather than dereference them in place.
+        MINIDUMP_EXCEPTION_STREAM exception;
+        memcpy(&exception, pStream, sizeof exception);
+        const MINIDUMP_EXCEPTION_STREAM *pException = &exception;
         const MINIDUMP_EXCEPTION &record = pException->ExceptionRecord;
         printf("ThreadId=%lu\n", (unsigned long)pException->ThreadId);
         printf("ExceptionCode=0x%08lx\n", (unsigned long)record.ExceptionCode);
@@ -111,8 +116,9 @@ main(int argc, char **argv)
         if (MiniDumpReadDumpStream((PVOID)pBase, SystemInfoStream, &pSysDir, &pSysStream,
                                    &cbSysStream) &&
             cbSysStream >= sizeof(MINIDUMP_SYSTEM_INFO)) {
-            USHORT wArch =
-                static_cast<const MINIDUMP_SYSTEM_INFO *>(pSysStream)->ProcessorArchitecture;
+            MINIDUMP_SYSTEM_INFO systemInfo;
+            memcpy(&systemInfo, pSysStream, sizeof systemInfo);
+            USHORT wArch = systemInfo.ProcessorArchitecture;
             printf("ProcessorArchitecture=%u\n", wArch);
             switch (wArch) {
             case PROCESSOR_ARCHITECTURE_INTEL:
@@ -147,11 +153,16 @@ main(int argc, char **argv)
         if (cbPcOffset &&
             MiniDumpReadDumpStream((PVOID)pBase, ThreadListStream, &pDir, &pStream, &cbStream) &&
             cbStream >= sizeof(ULONG32)) {
-            auto pThreadList = static_cast<const MINIDUMP_THREAD_LIST *>(pStream);
-            ULONG32 nThreads = pThreadList->NumberOfThreads;
+            const BYTE *pThreadList = static_cast<const BYTE *>(pStream);
+            ULONG32 nThreads;
+            memcpy(&nThreads, pThreadList, sizeof nThreads);
             if (sizeof(ULONG32) + (ULONG64)nThreads * sizeof(MINIDUMP_THREAD) <= cbStream) {
                 for (ULONG32 i = 0; i < nThreads; ++i) {
-                    const MINIDUMP_THREAD &thread = pThreadList->Threads[i];
+                    MINIDUMP_THREAD thread;
+                    memcpy(&thread,
+                           pThreadList + offsetof(MINIDUMP_THREAD_LIST, Threads) +
+                               i * sizeof thread,
+                           sizeof thread);
                     if (thread.ThreadId == pException->ThreadId &&
                         readPc(pBase, dwFileSize, cbPcOffset, thread.ThreadContext, &pc)) {
                         printf("ThreadListPC=0x%llx\n", pc);
