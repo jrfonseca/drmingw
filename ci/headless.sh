@@ -63,6 +63,8 @@ forward () {
 }
 for signal in INT QUIT TERM HUP
 do
+    # Expand $signal now, as each trap forwards its own signal
+    # shellcheck disable=SC2064
     trap "forward $signal" $signal
 done
 
@@ -84,7 +86,7 @@ done
 # when xwfb-run fails before running it), cat waits for a writer in vain.
 if test -e "$fifo.opened"
 then
-    for i in $(seq 50)
+    for _ in $(seq 50)
     do
         kill -0 "$cat_pid" 2>/dev/null || break
         sleep 0.1
