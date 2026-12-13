@@ -137,7 +137,7 @@ Workflows:
 - **Triggers:** every push (any branch), every pull request, and a monthly schedule.
 - **Concurrency:** grouped by workflow and ref, with `cancel-in-progress: true`. Tags each get their own group, so a later push can't cancel a release.
 - **Jobs:** `checks` runs `pre-commit run --all-files` without the style hooks (see Code style). `apps-native` (Windows) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-cross-gcc`, `build-cross-clang`, and `build-arm64-native` (Ubuntu arm64, Debian testing container, Wine 11) download every app build and test the debugger against all of them.
-- **Coverage:** only `build-native (mingw64)` uploads to Codecov (`codecov.yml`, status checks informational only). It runs gcovr with `--exclude-unreachable-branches --exclude-throw-branches`.
+- **Coverage:** only `build-native (mingw64)` uploads to Codecov (`codecov.yml`, status checks informational only). gcovr's shared options (branch exclusions, `downloads/`) are in `gcovr.cfg`, which gcovr reads when run from the repository root, as `ci/common.sh` and `ci/build.ps1` do.
 - **Release:** a tag push (`refs/tags/*`) makes a Release build, waits for `checks` and every build job, then runs the release job. That job checks the tag against `VERSION` in `CMakeLists.txt` and publishes the GitHub release. Its notes are the commits since the previous tag (`ci/release-notes.sh`), followed by GitHub's list of merged pull requests. Nothing else is needed.
 
 To cut a release:

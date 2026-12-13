@@ -130,16 +130,15 @@ coverage_reset() {
 }
 
 # coverage_report <build-dir> <gcov-executable>
+#
+# The options shared with ci/build.ps1 are in gcovr.cfg.
 coverage_report() {
 	if [ "$COVERAGE" -gt 0 ]
 	then
 		rm -f "$1"/coverage*.html "$1"/coverage.css
 		gcovr \
 			--gcov-executable "$2" \
-			--exclude-unreachable-branches \
-			--exclude-throw-branches \
 			--root "$PWD" \
-			--exclude 'downloads/' \
 			--exclude-directories '(.*/)?wine$' \
 			--exclude-directories '/tmp/claude-[0-9]+(/.*)?$' \
 			--object-directory "$1" \

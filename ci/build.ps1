@@ -218,9 +218,9 @@ Exec { python ci\spawndesk.py ctest --test-dir $buildDir --label-regex apps }
 if ($coverage) {
     Exec { gcov --version }
     if ($Env:GITHUB_ACTIONS -eq "true") {
-        Exec { python -m gcovr --exclude-unreachable-branches --exclude-throw-branches --object-directory $buildDir --xml -o "cobertura.xml" }
+        Exec { python -m gcovr --object-directory $buildDir --xml -o "cobertura.xml" }
     } else {
-        Exec { python -m gcovr --exclude-unreachable-branches --exclude-throw-branches --object-directory $buildDir --html-details -o "$buildDir\coverage.html" }
+        Exec { python -m gcovr --object-directory $buildDir --html-details -o "$buildDir\coverage.html" }
     }
 }
 
