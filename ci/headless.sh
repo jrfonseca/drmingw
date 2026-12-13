@@ -50,9 +50,14 @@ cat_pid=$!
 
 # https://gitlab.freedesktop.org/ofourdan/xwayland-run
 #
+# Xwayland picks the first free display itself (xwfb-run starts it with
+# -displayfd), skipping those in use, so don't pass a display number (-n).
+# It listens only on the abstract socket (-nolisten unix), as WSL mounts
+# /tmp/.X11-unix read-only.
+#
 # The command is run through sh, which marks that it's about to open the FIFO
 # (see below), and does.
-xwfb-run -c weston -n 77 -s \\-nolisten -s unix -s \\-geometry -s 2024x768 -- \
+xwfb-run -c weston -s \\-nolisten -s unix -s \\-geometry -s 2024x768 -- \
     sh -c 'touch "$1.opened" && exec 2>"$1" && shift && exec "$@"' headless.sh "$fifo" "$@" &
 pid=$!
 
