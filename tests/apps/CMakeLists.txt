@@ -260,6 +260,53 @@ if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_compile_options (inline_ranges PRIVATE -O2 -gdwarf-4 -freorder-blocks-and-partition)
 endif ()
 
+#
+# The dwarf apps: the same sources (see dwarf.c), built with different debug
+# information and optimization flags, each of which the toolchain supports.
+#
+
+if (MINGW)
+    set (DWARF_SOURCES dwarf.c dwarf_b.c)
+
+    macro (add_dwarf_app SUFFIX)
+        string (MAKE_C_IDENTIFIER "HAVE_DWARF${SUFFIX}" _have)
+        set (CMAKE_REQUIRED_FLAGS "${ARGN}")
+        string (REPLACE ";" " " CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS}")
+        check_c_source_compiles ("int main(void) { return 0; }" ${_have})
+        unset (CMAKE_REQUIRED_FLAGS)
+        if (${_have})
+            add_test_executable (dwarf${SUFFIX} ${DWARF_SOURCES})
+            set (_flags ${ARGN})
+            set (_compile_flags ${_flags})
+            list (FILTER _compile_flags EXCLUDE REGEX "^-Wl,")
+            target_compile_options (dwarf${SUFFIX} PRIVATE ${_compile_flags})
+            target_link_options (dwarf${SUFFIX} PRIVATE ${_flags})
+        endif ()
+    endmacro ()
+
+    if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        set (DWARF_O2_FLAGS -O2 -freorder-blocks-and-partition)
+    else ()
+        set (DWARF_O2_FLAGS -O2)
+    endif ()
+
+    add_dwarf_app ("")
+    add_dwarf_app (_dwarf3 -gdwarf-3)
+    add_dwarf_app (_dwarf4 -gdwarf-4)
+    add_dwarf_app (_dwarf5 -gdwarf-5)
+    add_dwarf_app (_O2_dwarf4 ${DWARF_O2_FLAGS} -gdwarf-4)
+    add_dwarf_app (_O2_dwarf5 ${DWARF_O2_FLAGS} -gdwarf-5)
+    # Discards b_unused(), leaving debug information for code at address 0
+    add_dwarf_app (_gc -ffunction-sections -Wl,--gc-sections)
+    if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        # Macro information, which Clang doesn't emit for PE targets
+        add_dwarf_app (_g3 -g3)
+        if (CMAKE_SIZEOF_VOID_P EQUAL 8)
+            add_dwarf_app (_dwarf64 -gdwarf64)
+        endif ()
+    endif ()
+endif ()
+
 
 #
 # Write a manifest describing these apps, which the main project reads (see

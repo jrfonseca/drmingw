@@ -1,0 +1,223 @@
+/*
+ * Copyright 2026 Jose Fonseca
+ * All Rights Reserved.
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the
+ * "Software"), to deal in the Software without restriction, including
+ * without limitation the rights to use, copy, modify, merge, publish,
+ * distribute, sub license, and/or sell copies of the Software, and to
+ * permit persons to whom the Software is furnished to do so, subject to
+ * the following conditions:
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. NO EVENT SHALL
+ * THE COPYRIGHT HOLDERS, AUTHORS AND/OR ITS SUPPLIERS BE LIABLE FOR ANY CLAIM,
+ * DAMAGES OR OTHER LIABILITY, WHETHER AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OF OR CONNECTION WITH THE SOFTWARE OR THE
+ * USE OR OTHER DEALINGS THE SOFTWARE.
+ *
+ * The above copyright notice and this permission notice (including the
+ * next paragraph) shall be included in all copies or substantial portions
+ * of the Software.
+ */
+
+/*
+ * Crash in code that compilers describe with different kinds of DWARF, and
+ * check the function and line of each frame.
+ *
+ * The same sources are built several times, with different debug info and
+ * optimization flags (see CMakeLists.txt).  Each case is run separately, with
+ * its name as the argument (see the `// CASE:` annotations below), and its
+ * frames are checked against the `// @marker` comments on the lines expected.
+ *
+ * Crashes in inline functions are reported at the call site in the outermost
+ * function, as mgwhelp reports no inline frames.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "dwarf_app.h"
+#include "dwarf_inline.h"
+
+
+#if defined(__GNUC__)
+#  define UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#  define UNLIKELY(x) (x)
+#endif
+
+
+int *volatile dwarf_null = NULL;
+
+
+NO_INLINE void
+a_crash(int which)
+{
+    if (which) {
+        CRASH(); // @a_crash
+    }
+}
+
+
+static NO_INLINE void
+a_call_b(int which)
+{
+    b_crash(which); LINE_BARRIER // @a_call_b
+}
+
+
+static NO_INLINE void
+static_leaf(int which)
+{
+    if (which) {
+        CRASH(); // @static_leaf
+    }
+}
+
+
+static FORCE_INLINE void
+inline_one(int which)
+{
+    if (which) {
+        CRASH();
+    }
+}
+
+static NO_INLINE void
+case_inline(int which)
+{
+    inline_one(which); // @inline
+}
+
+
+static NO_INLINE void
+case_inline_header(int which)
+{
+    header_inline(which); // @inline_header
+}
+
+
+static FORCE_INLINE void
+nested_outer(int which)
+{
+    header_middle(which);
+}
+
+static NO_INLINE void
+case_inline_nested(int which)
+{
+    nested_outer(which); // @inline_nested
+}
+
+
+// External, and called with a constant argument, so that GCC's IPA-CP clones
+// it at -O2 (as clone_me.constprop.0)
+void clone_me(int which, int k);
+NO_INLINE void
+clone_me(int which, int k)
+{
+    if (which == k) {
+        CRASH(); // @clone
+    }
+}
+
+static NO_INLINE void
+case_clone(int which)
+{
+    clone_me(which, 3); LINE_BARRIER
+}
+
+
+#define CRASH_IN_MACRO(which) \
+    do { \
+        if (which) { \
+            CRASH(); \
+        } \
+    } while (0)
+
+static NO_INLINE void
+case_macro(int which)
+{
+    CRASH_IN_MACRO(which); // @macro
+}
+
+
+static const struct {
+    const char *name;
+    void (*func)(int which);
+    int which;
+} cases[] = {
+    {"plain_a", b_call_a, 1},
+    {"plain_b", a_call_b, 1},
+    {"static_leaf", static_leaf, 1},
+    {"inline", case_inline, 1},
+    {"inline_header", case_inline_header, 1},
+    {"inline_nested", case_inline_nested, 1},
+    {"clone", case_clone, 3},
+    {"macro", case_macro, 1},
+};
+
+
+int
+main(int argc, char **argv)
+{
+    const char *name = argc > 1 ? argv[1] : "";
+
+    // A path which GCC moves into main.cold at -O2, as it ends in abort()
+    if (UNLIKELY(strcmp(name, "cold") == 0)) {
+        CRASH(); // @cold
+        abort();
+    }
+
+    if (strcmp(name, "in_main") == 0) {
+        CRASH(); // @in_main
+    }
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        if (strcmp(name, cases[i].name) == 0) {
+            cases[i].func(cases[i].which);
+            return 0;
+        }
+    }
+
+    fprintf(stderr, "dwarf: unknown case \"%s\"\n", name);
+    return 2;
+}
+
+// CHECK_EXIT_CODE: 0xc0000005
+
+// CASE: plain_a
+// CHECK_FRAME: a_crash dwarf.c@a_crash
+// CHECK_FRAME: b_call_a dwarf_b.c@b_call_a
+
+// CASE: plain_b
+// CHECK_FRAME: b_crash dwarf_b.c@b_crash
+// CHECK_FRAME: a_call_b dwarf.c@a_call_b
+
+// CASE: static_leaf
+// CHECK_FRAME: static_leaf dwarf.c@static_leaf
+
+// CASE: in_main
+// CHECK_FRAME: main dwarf.c@in_main
+
+// CASE: cold
+// CHECK_FRAME: main dwarf.c@cold
+
+// CASE: inline
+// CHECK_FRAME: case_inline dwarf.c@inline
+
+// CASE: inline_header
+// CHECK_FRAME: case_inline_header dwarf.c@inline_header
+
+// CASE: inline_nested
+// CHECK_FRAME: case_inline_nested dwarf.c@inline_nested
+
+// CASE: clone
+// CHECK_FRAME: clone_me dwarf.c@clone
+
+// CASE: macro
+// CHECK_FRAME: case_macro dwarf.c@macro
