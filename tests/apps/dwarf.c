@@ -114,6 +114,23 @@ case_inline_nested(int which)
 }
 
 
+static FORCE_INLINE void
+maybe_crash(int which, int n)
+{
+    if (which == n) {
+        CRASH();
+    }
+}
+
+// The calls in between stop -O2 from merging the two crashing stores into one.
+static NO_INLINE void
+case_inline_twice(int which)
+{
+    maybe_crash(which, 1); LINE_BARRIER // @inline_twice1
+    maybe_crash(which, 2); LINE_BARRIER // @inline_twice2
+}
+
+
 // External, and called with a constant argument, so that GCC's IPA-CP clones
 // it at -O2 (as clone_me.constprop.0)
 void clone_me(int which, int k);
@@ -157,6 +174,8 @@ static const struct {
     {"inline", case_inline, 1},
     {"inline_header", case_inline_header, 1},
     {"inline_nested", case_inline_nested, 1},
+    {"inline_twice1", case_inline_twice, 1},
+    {"inline_twice2", case_inline_twice, 2},
     {"clone", case_clone, 3},
     {"macro", case_macro, 1},
 };
@@ -215,6 +234,12 @@ main(int argc, char **argv)
 
 // CASE: inline_nested
 // CHECK_FRAME: case_inline_nested dwarf.c@inline_nested
+
+// CASE: inline_twice1
+// CHECK_FRAME: case_inline_twice dwarf.c@inline_twice1
+
+// CASE: inline_twice2
+// CHECK_FRAME: case_inline_twice dwarf.c@inline_twice2
 
 // CASE: clone
 // CHECK_FRAME: clone_me dwarf.c@clone
