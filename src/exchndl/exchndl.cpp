@@ -32,6 +32,7 @@
 #include "symbols.h"
 #include "log.h"
 #include "outdbg.h"
+#include "package_version.h"
 
 
 // Declare the static variables
@@ -143,8 +144,7 @@ GenerateExceptionReport(PEXCEPTION_POINTERS pExceptionInfo)
         lprintf(L"Windows version could not be determined\n");
     }
 
-    lprintf(L"DrMingw %u.%u.%u\n", PACKAGE_VERSION_MAJOR, PACKAGE_VERSION_MINOR,
-            PACKAGE_VERSION_PATCH);
+    lprintf(L"DrMingw " PACKAGE_VERSION "\n");
 
     lprintf(L"\n");
 }

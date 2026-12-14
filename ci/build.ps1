@@ -224,8 +224,10 @@ $testApps = @(Get-ChildItem -Path "$buildRoot\apps\*\apps.json" -ErrorAction Sil
 # Configure
 #
 $CMAKE_BUILD_TYPE = 'Debug'
+$packageVersion = 'latest'
 if ($Env:GITHUB_EVENT_NAME -eq "push" -And $Env:GITHUB_REF.StartsWith('refs/tags/')) {
     $CMAKE_BUILD_TYPE = 'Release'
+    $packageVersion = $Env:GITHUB_REF.Substring('refs/tags/'.Length)
     $coverage = $false
 }
 if ($config) {
@@ -236,7 +238,7 @@ $configureArgs = $compilerArgs
 if ($DBGHELP_DIR) {
     $configureArgs += "-DWINDBG_DIR=$DBGHELP_DIR"
 }
-Exec { cmake "-S." "-B$buildDir" -G "Ninja" "-DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE" "-DENABLE_COVERAGE=$coverage" "-DTEST_APPS=$($testApps -join ';')" @configureArgs }
+Exec { cmake "-S." "-B$buildDir" -G "Ninja" "-DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE" "-DPACKAGE_VERSION=$packageVersion" "-DENABLE_COVERAGE=$coverage" "-DTEST_APPS=$($testApps -join ';')" @configureArgs }
 
 #
 # Build

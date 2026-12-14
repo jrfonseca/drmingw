@@ -136,7 +136,7 @@ do
 		;;
 	esac
 
-	cmake_ -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps" ${windbg_dir:+"-DWINDBG_DIR=$windbg_dir"} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+	cmake_ -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE "-DPACKAGE_VERSION=$PACKAGE_VERSION" -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps" ${windbg_dir:+"-DWINDBG_DIR=$windbg_dir"} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 	coverage_reset $BUILD_DIR/$target
 	build_targets="--target all --target check"
 	if [ "$PACKAGE" = true ]

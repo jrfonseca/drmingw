@@ -7,9 +7,22 @@ endif ()
 
 
 project (drmingw
-    VERSION 0.9.13
     LANGUAGES C CXX
 )
+
+# The release tag, which the ci/ scripts pass for tag pushes
+set (PACKAGE_VERSION "latest" CACHE STRING "Version: X.Y.Z, or latest")
+if (PACKAGE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
+    set (PACKAGE_VERSION_MAJOR ${CMAKE_MATCH_1})
+    set (PACKAGE_VERSION_MINOR ${CMAKE_MATCH_2})
+    set (PACKAGE_VERSION_PATCH ${CMAKE_MATCH_3})
+elseif (PACKAGE_VERSION STREQUAL "latest")
+    set (PACKAGE_VERSION_MAJOR 0)
+    set (PACKAGE_VERSION_MINOR 0)
+    set (PACKAGE_VERSION_PATCH 0)
+else ()
+    message (FATAL_ERROR "PACKAGE_VERSION must be X.Y.Z or latest, not ${PACKAGE_VERSION}")
+endif ()
 
 
 option (ENABLE_COVERAGE "Enable code coverage." OFF)
@@ -141,12 +154,19 @@ add_compile_definitions (
     # https://msdn.microsoft.com/en-gb/library/windows/desktop/ms683198.aspx
     PSAPI_VERSION=2
     __USE_MINGW_ANSI_STDIO=0
-
-    # version
-    PACKAGE_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
-    PACKAGE_VERSION_MINOR=${PROJECT_VERSION_MINOR}
-    PACKAGE_VERSION_PATCH=${PROJECT_VERSION_PATCH}
 )
+
+# A header rather than definitions, as windres drops the quotes from string ones
+file (CONFIGURE
+    OUTPUT ${CMAKE_BINARY_DIR}/include/package_version.h
+    CONTENT "#define PACKAGE_VERSION \"@PACKAGE_VERSION@\"
+#define PACKAGE_VERSION_MAJOR @PACKAGE_VERSION_MAJOR@
+#define PACKAGE_VERSION_MINOR @PACKAGE_VERSION_MINOR@
+#define PACKAGE_VERSION_PATCH @PACKAGE_VERSION_PATCH@
+"
+    @ONLY
+)
+include_directories (${CMAKE_BINARY_DIR}/include)
 
 # Macro to force using debug flags, regardless of the current build type
 macro (force_debug)
@@ -215,6 +235,11 @@ endif ()
 
 set (CPACK_GENERATOR "7Z;NSIS")
 
+set (CPACK_PACKAGE_VERSION ${PACKAGE_VERSION})
+set (CPACK_PACKAGE_VERSION_MAJOR ${PACKAGE_VERSION_MAJOR})
+set (CPACK_PACKAGE_VERSION_MINOR ${PACKAGE_VERSION_MINOR})
+set (CPACK_PACKAGE_VERSION_PATCH ${PACKAGE_VERSION_PATCH})
+
 set (CPACK_STRIP_FILES ON)
 
 # NSIS installer settings
@@ -222,7 +247,7 @@ set (CPACK_NSIS_DISPLAY_NAME "Dr. Mingw")
 set (CPACK_NSIS_PACKAGE_NAME "Dr. Mingw")
 set (CPACK_NSIS_MANUFACTURER "Jose Fonseca")
 set (CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64")
-set (CPACK_PACKAGE_INSTALL_DIRECTORY "drmingw-${PROJECT_VERSION}-win64")
+set (CPACK_PACKAGE_INSTALL_DIRECTORY "drmingw-${PACKAGE_VERSION}-win64")
 set (CPACK_NSIS_CONTACT "jose.fonseca@gmail.com")
 set (CPACK_NSIS_URL_INFO_ABOUT "https://github.com/jrfonseca/drmingw")
 set (CPACK_NSIS_HELP_LINK "https://github.com/jrfonseca/drmingw")
@@ -260,12 +285,12 @@ set (CPACK_NSIS_MUI_UNIICON "${CMAKE_SOURCE_DIR}/src/drmingw/icon.ico")
 # CMake's ";" list-join (NSIS treats ";" as a comment character).
 # CPACK_VERBATIM_VARIABLES prevents CPack from re-encoding the value as a list.
 file(WRITE "${CMAKE_BINARY_DIR}/NSIS.defines.in"
-    "VIProductVersion \"@PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@.0\"\n"
+    "VIProductVersion \"@PACKAGE_VERSION_MAJOR@.@PACKAGE_VERSION_MINOR@.@PACKAGE_VERSION_PATCH@.0\"\n"
     "VIAddVersionKey \"ProductName\" \"Dr. Mingw\"\n"
     "VIAddVersionKey \"CompanyName\" \"Jose Fonseca\"\n"
     "VIAddVersionKey \"FileDescription\" \"Dr. Mingw Installer\"\n"
-    "VIAddVersionKey \"FileVersion\" \"@PROJECT_VERSION@\"\n"
-    "VIAddVersionKey \"ProductVersion\" \"@PROJECT_VERSION@\"\n"
+    "VIAddVersionKey \"FileVersion\" \"@PACKAGE_VERSION@\"\n"
+    "VIAddVersionKey \"ProductVersion\" \"@PACKAGE_VERSION@\"\n"
     "VIAddVersionKey \"LegalCopyright\" \"Jose Fonseca\"\n"
 )
 configure_file("${CMAKE_BINARY_DIR}/NSIS.defines.in" "${CMAKE_BINARY_DIR}/NSIS.defines" @ONLY)

@@ -169,12 +169,9 @@ Workflows:
 - **Concurrency:** grouped by workflow and ref, with `cancel-in-progress: true`. Tags each get their own group, so a later push can't cancel a release.
 - **Jobs:** `checks` runs `pre-commit run --all-files` without the style hooks (see Code style). `apps-native` (Windows x64 and Windows 11 Arm) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-native-arm64` (Windows 11 Arm, llvm-mingw), `build-cross-gcc` and `build-cross-clang` download every app build and test the debugger against all of them.
 - **Coverage:** only `build-native (mingw64)` uploads to Codecov (`codecov.yml`, status checks informational only). gcovr's shared options (branch exclusions, `downloads/`) are in `gcovr.cfg`, which gcovr reads when run from the repository root, as `ci/common.sh` and `ci/build.ps1` do.
-- **Release:** a tag push (`refs/tags/*`) makes a Release build, waits for `checks` and every build job, then runs the release job. That job checks the tag against `VERSION` in `CMakeLists.txt` and publishes the GitHub release. Its notes are the commits since the previous tag (`ci/release-notes.sh`), followed by GitHub's list of merged pull requests. Nothing else is needed.
+- **Release:** a tag push (`refs/tags/*`) makes a Release build, waits for `checks` and every build job, then runs the release job. The builds take their version from the tag (`PACKAGE_VERSION`, which the `ci/` scripts pass to CMake; `latest` without a tag), and that job publishes the GitHub release. Its notes are the commits since the previous tag (`ci/release-notes.sh`), followed by GitHub's list of merged pull requests. Nothing else is needed.
 
-To cut a release:
-
-1. Set `VERSION` in `CMakeLists.txt` (the `project()` call).
-2. Tag it with the same version, with no `v` prefix, and push the tag (e.g., `git tag 0.9.14 && git push origin 0.9.14`). The release job fails before publishing if they don't match.
+To cut a release, tag the commit with the version, as `X.Y.Z` with no `v` prefix, and push the tag (e.g., `git tag 0.9.14 && git push origin 0.9.14`). CMake fails on a tag of any other form.
 
 ## Critical constraints
 

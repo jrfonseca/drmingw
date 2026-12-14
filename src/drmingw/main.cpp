@@ -263,7 +263,7 @@ wmain(int argc, wchar_t **argv)
             return 0;
 
         case 'V': /* Print version and exit.  */
-            MessageBoxW(NULL, L"" PACKAGE L" " VERSION, L"" PACKAGE, MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(NULL, L"" PACKAGE L" " PACKAGE_VERSION, L"" PACKAGE, MB_OK | MB_ICONINFORMATION);
             return 0;
 
         case 'i': /* Install as the default JIT debugger.  */

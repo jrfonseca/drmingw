@@ -293,17 +293,6 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
-    # Fail before publishing if the tag doesn't match the version in CMakeLists.txt
-    - name: Check tag matches version
-      shell: bash
-      env:
-        TAG: ${{ github.ref_name }}
-      run: |
-        version=$(awk '/^ *VERSION [0-9]/ { print $2; exit }' CMakeLists.txt)
-        if [ "$version" != "$TAG" ]; then
-          echo "error: tag $TAG doesn't match CMakeLists.txt version $version" >&2
-          exit 1
-        fi
     # The commits since the previous tag.  --generate-notes only lists pull
     # requests, and most changes are pushed directly.
     - name: Release notes

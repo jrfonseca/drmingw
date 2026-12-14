@@ -97,11 +97,15 @@ xwfb_run() {
 
 
 CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:-Debug}
+# shellcheck disable=SC2034
+PACKAGE_VERSION=latest
 if [ "${GITHUB_EVENT_NAME:-}" = "push" ]
 then
 	case "${GITHUB_REF:-}" in
 	refs/tags/*)
 		CMAKE_BUILD_TYPE=Release
+		# shellcheck disable=SC2034
+		PACKAGE_VERSION=${GITHUB_REF#refs/tags/}
 		;;
 	esac
 fi

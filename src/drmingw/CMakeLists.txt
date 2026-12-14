@@ -9,7 +9,6 @@ add_executable (drmingw WIN32
 
 target_compile_definitions (drmingw PRIVATE
     PACKAGE="DrMingw"
-    VERSION="${CPACK_PACKAGE_VERSION_MAJOR}.${CPACK_PACKAGE_VERSION_MINOR}.${CPACK_PACKAGE_VERSION_PATCH}"
 )
 
 target_include_directories (drmingw PRIVATE
