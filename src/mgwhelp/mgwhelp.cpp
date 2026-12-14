@@ -811,7 +811,9 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
 
     // DbgHelp reads PDBs, so must come before DLL exports.  Native DbgHelp
     // resorts to the nearest preceding export by itself, but Wine's doesn't.
-    if (SymFromAddrW(hProcess, Address, Displacement, Symbol)) {
+    // Modules with DWARF are mgwhelp's alone, lest Wine's DbgHelp, which reads
+    // DWARF too, hide where mgwhelp fails.
+    if (!(module && module->dwarf.dbg) && SymFromAddrW(hProcess, Address, Displacement, Symbol)) {
         return TRUE;
     }
 
@@ -871,6 +873,11 @@ MgwSymGetLineFromAddrW64(HANDLE hProcess,
             }
             return TRUE;
         }
+
+        // Modules with DWARF are mgwhelp's alone, lest Wine's DbgHelp, which
+        // reads DWARF too, hide where mgwhelp fails.
+        SetLastError(ERROR_INVALID_ADDRESS);
+        return FALSE;
     }
 
     return SymGetLineFromAddrW64(hProcess, dwAddr, pdwDisplacement, Line);

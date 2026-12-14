@@ -35,10 +35,6 @@
  * compilation unit's base address (its DW_AT_low_pc), which dwarfstack once
  * confused with the lowest address of the compilation unit's ranges, failing
  * to match any address in main().
- *
- * The file name must not contain backslashes, to ensure the line information
- * comes from mgwhelp's DWARF lookup rather than from the DbgHelp fallback,
- * which on Wine reads DWARF too, reporting the file as `Z:\...`.
  */
 
 #include <stdlib.h>
@@ -88,5 +84,5 @@ main(int argc, char **argv)
     return sum(p, dummy(argc));
 }
 
-// CHECK_STDERR: /  inline_ranges\.exe\!main\+0x[0-9a-f]+  \[[^\\\]]*\binline_ranges\.c:88\]/
+// CHECK_STDERR: /  inline_ranges\.exe\!main\+0x[0-9a-f]+  \[.*\binline_ranges\.c:84\]/
 // CHECK_EXIT_CODE: 0xC0000005
