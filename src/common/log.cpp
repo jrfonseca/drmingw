@@ -301,6 +301,34 @@ dumpStackModules(HANDLE hProcess)
 typedef BOOL (WINAPI * PFN_GETPROCESSINFORMATION)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
 
 
+// On ARM64, return addresses signed with pointer authentication (e.g., by
+// MSVC code and Windows' own DLLs) carry the signature in the bits above the
+// 47-bit user-mode address space, which DbgHelp's stack walk doesn't strip.
+static inline DWORD64
+stripPointerAuth(DWORD64 Address)
+{
+#if defined(_M_ARM64)
+    return Address & 0x00007FFFFFFFFFFFULL;
+#else
+    return Address;
+#endif
+}
+
+
+static PVOID CALLBACK
+functionTableAccess(HANDLE hProcess, DWORD64 AddrBase)
+{
+    return SymFunctionTableAccess64(hProcess, stripPointerAuth(AddrBase));
+}
+
+
+static DWORD64 CALLBACK
+getModuleBase(HANDLE hProcess, DWORD64 Address)
+{
+    return SymGetModuleBase64(hProcess, stripPointerAuth(Address));
+}
+
+
 void
 dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
 {
@@ -429,10 +457,17 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
 
         if (!StackWalk64(MachineType, hProcess, hThread, &StackFrame, &Context,
                          NULL, // ReadMemoryRoutine
-                         SymFunctionTableAccess64, SymGetModuleBase64,
+                         functionTableAccess, getModuleBase,
                          NULL // TranslateAddress
                          ))
             break;
+
+#if defined(_M_ARM64)
+        if (MachineType == IMAGE_FILE_MACHINE_ARM64) {
+            StackFrame.AddrPC.Offset = stripPointerAuth(StackFrame.AddrPC.Offset);
+            Context.Pc = stripPointerAuth(Context.Pc);
+        }
+#endif
 
         if (MachineType == IMAGE_FILE_MACHINE_I386) {
             lprintf(L"%08lX %08lX %08lX %08lX", (DWORD)StackFrame.AddrPC.Offset,
