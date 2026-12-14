@@ -78,6 +78,12 @@ if (TEST_APPS_WINE)
     set (TEST_APPS_AARCH64_XFAIL first_chance seh_unhandled)
 endif ()
 
+# Windows doesn't load arm64 images with a preferred base below 4 GB, as
+# dwarf_relocated's is, so that Wine must relocate it.  Windows relocates
+# every arm64 image anyway, as they all require ASLR, so the other apps cover
+# relocation there.
+set (TEST_APPS_AARCH64_WINDOWS_DISABLED dwarf_relocated)
+
 # GCC's LTO, on PE targets, loses the DIEs that the DIEs of the code refer to
 # for names: clones and inlined functions lack DW_AT_abstract_origin, so mgwhelp
 # names clone_me.constprop.0 from its PE symbol, and most C++ functions lack
@@ -185,6 +191,10 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
             # The lists below name either an app, for all its cases, or one
             # case of it, as <app>/<case>.
             if (TEST_APP_NAME IN_LIST TEST_APPS_DISABLED OR TEST_APP_ID IN_LIST TEST_APPS_DISABLED)
+                set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
+            endif ()
+            if (TEST_APPS_ARCH STREQUAL "aarch64" AND NOT TEST_APPS_WINE AND
+                TEST_APP_NAME IN_LIST TEST_APPS_AARCH64_WINDOWS_DISABLED)
                 set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
             endif ()
             if (TEST_APPS_ARCH STREQUAL "aarch64" AND
