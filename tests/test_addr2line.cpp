@@ -29,10 +29,17 @@
 #include <windows.h>
 
 
-static void
+// External and in a namespace, so that every compiler gives it a mangled
+// linkage name in DWARF
+namespace test_addr2line {
+void Foo(void);
+__attribute__((noinline)) void
 Foo(void)
 {
 }
+} // namespace test_addr2line
+
+#define FOO_MANGLED "_ZN14test_addr2line3FooEv"
 
 
 // Run addr2line.exe with the given arguments, and capture its output, both
@@ -120,19 +127,17 @@ main(int argc, char **argv)
     HMODULE hModule = GetModuleHandleA(NULL);
     assert(hModule != NULL);
 
-    unsigned long long ullOffset = (UINT_PTR)&Foo - (UINT_PTR)hModule;
+    unsigned long long ullOffset = (UINT_PTR)&test_addr2line::Foo - (UINT_PTR)hModule;
 
     char szArgs[1024];
 
-    // Function names, as is, demangled, and pretty printed
+    // Function names, as is (mangled), demangled, and pretty printed
     _snprintf(szArgs, _countof(szArgs), "-e %s -f 0x%llx", argv[0], ullOffset);
-    check(szArgs, EXIT_SUCCESS, "\nFoo\n");
-    // DWARF names aren't mangled, but are still passed through
-    // UnDecorateSymbolName
+    check(szArgs, EXIT_SUCCESS, "\n" FOO_MANGLED "\n");
     _snprintf(szArgs, _countof(szArgs), "-e %s -f -C 0x%llx", argv[0], ullOffset);
-    check(szArgs, EXIT_SUCCESS, "\nFoo\n");
+    check(szArgs, EXIT_SUCCESS, "\ntest_addr2line::Foo()\n");
     _snprintf(szArgs, _countof(szArgs), "-e %s -f -p 0x%llx", argv[0], ullOffset);
-    check(szArgs, EXIT_SUCCESS, "\nFoo at ");
+    check(szArgs, EXIT_SUCCESS, "\n" FOO_MANGLED " at ");
 
     // Source lines, with hexadecimal and decimal addresses
     _snprintf(szArgs, _countof(szArgs), "-e %s 0x%llx", argv[0], ullOffset);

@@ -178,6 +178,10 @@ static const struct {
     {"inline_twice2", case_inline_twice, 2},
     {"clone", case_clone, 3},
     {"macro", case_macro, 1},
+    {"cxx_method", cxx_method, 1},
+    {"cxx_static", cxx_static, 1},
+    {"cxx_template", cxx_template, 1},
+    {"cxx_overload", cxx_overload, 1},
 };
 
 
@@ -246,3 +250,15 @@ main(int argc, char **argv)
 
 // CASE: macro
 // CHECK_FRAME: case_macro dwarf.c@macro
+
+// CASE: cxx_method
+// CHECK_FRAME: dwarf_ns::Klass::method dwarf_cxx.cpp@cxx_method
+
+// CASE: cxx_static
+// CHECK_FRAME: dwarf_ns::Klass::static_method dwarf_cxx.cpp@cxx_static
+
+// CASE: cxx_template
+// CHECK_FRAME: dwarf_ns::templ<int> dwarf_cxx.cpp@cxx_template
+
+// CASE: cxx_overload
+// CHECK_FRAME: dwarf_ns::overload dwarf_cxx.cpp@cxx_overload

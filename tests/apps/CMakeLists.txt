@@ -266,7 +266,7 @@ endif ()
 #
 
 if (MINGW)
-    set (DWARF_SOURCES dwarf.c dwarf_b.c)
+    set (DWARF_SOURCES dwarf.c dwarf_b.c dwarf_cxx.cpp)
 
     macro (add_dwarf_app SUFFIX)
         string (MAKE_C_IDENTIFIER "HAVE_DWARF${SUFFIX}" _have)

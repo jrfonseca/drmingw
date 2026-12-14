@@ -53,6 +53,12 @@ void a_crash(int which);
 void b_crash(int which);
 void b_call_a(int which);
 
+// dwarf_cxx.cpp
+void cxx_method(int which);
+void cxx_static(int which);
+void cxx_template(int which);
+void cxx_overload(int which);
+
 
 #ifdef __cplusplus
 }

@@ -15,6 +15,8 @@ add_library (dwarfstack OBJECT
 target_compile_definitions (dwarfstack PRIVATE
     DW_TSHASHTYPE=uintptr_t
     LIBDWARF_STATIC
+    # Report C++ functions by their mangled names, which mgwhelp demangles
+    DWST_LINKAGE_NAME
 )
 
 target_compile_definitions (dwarfstack

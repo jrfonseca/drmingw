@@ -78,11 +78,18 @@ if (TEST_APPS_WINE)
     set (TEST_APPS_AARCH64_XFAIL first_chance seh_unhandled)
 endif ()
 
-# GCC's LTO, on PE targets, emits the DIEs of clones and inlined functions
-# without DW_AT_abstract_origin, so mgwhelp names clone_me.constprop.0 from its
-# PE symbol instead.  This is marked as an expected failure of the GCC apps, so
-# that it's noticed once fixed.
-set (TEST_APPS_GCC_XFAIL dwarf_lto/clone)
+# GCC's LTO, on PE targets, loses the DIEs that the DIEs of the code refer to
+# for names: clones and inlined functions lack DW_AT_abstract_origin, so mgwhelp
+# names clone_me.constprop.0 from its PE symbol, and most C++ functions lack
+# DW_AT_linkage_name, so they're named without their namespace and class.
+# These are marked as expected failures of the GCC apps, so that they're
+# noticed once fixed.
+set (TEST_APPS_GCC_XFAIL
+    dwarf_lto/clone
+    dwarf_lto/cxx_static
+    dwarf_lto/cxx_template
+    dwarf_lto/cxx_overload
+)
 
 # GCC's LTO omits the frame pointer of a_crash and b_crash for i686, despite
 # -fno-omit-frame-pointer, and DbgHelp's stack walk on i686 needs it, unlike
