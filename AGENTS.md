@@ -134,7 +134,15 @@ cmake --build build/apps/gcc-13-x86_64-linux
 cmake build/mingw64 "-DTEST_APPS=$PWD/build/apps/gcc-13-x86_64-linux;$PWD/build/apps/gcc-13-i686-linux"
 ```
 
-`tests/apps/test.py catchsegv.exe app.exe app.c` runs one app and checks it against its source's annotations. It exits with 125 when the app skips itself. Annotations: `// CHECK_EXIT_CODE:`, `// CHECK_STDOUT:`, `// CHECK_STDERR:`, and `// CATCHSEGV_OPTIONS: <options>`. Known cross-architecture failures are marked `WILL_FAIL` in `tests/apps.cmake`. Each test has a 300 s timeout.
+`tests/apps/test.py catchsegv.exe app.exe app.c` runs one app and checks it against its source's annotations. It exits with 125 when the app skips itself. Annotations:
+
+- `// CHECK_EXIT_CODE:`, `// CHECK_STDOUT:`, `// CHECK_STDERR:`, and `// CATCHSEGV_OPTIONS: <options>`.
+- `// CHECK_FRAME: [<module>!]<function> <file>@<marker>`: the first stack dump's frames, in order from the top, must have that function, at the line of `<file>` (relative to the source) that has a `// @<marker>` comment. Prefer it to `CHECK_STDERR` regexes for frames.
+- `// CASE: <name>`: the annotations after it, up to the next `CASE`, apply only to that case; those before the first apply to every case. Each case is a test of its own, `apps/<build>/<app>/<case>`, which runs the app with the case name as its argument (`test.py --case=<name>`).
+
+Known failures are marked `WILL_FAIL` in `tests/apps.cmake`, by app or by `<app>/<case>`: on aarch64 (`TEST_APPS_AARCH64_XFAIL`), with GCC (`TEST_APPS_GCC_XFAIL`), and with GCC for i686 on Windows (`TEST_APPS_GCC_X86_WINDOWS_XFAIL`). Each test has a 300 s timeout.
+
+The `dwarf*` apps build the same sources (`tests/apps/dwarf*.{c,cpp,h}`) with different DWARF: versions 3 to 5, `-O2`, line tables only, LTO, `--gc-sections`, and with GCC also `-g3` and `-gdwarf64`. Each case crashes in one kind of code (other compilation units, inline functions, cold paths, clones, macros, C++ names) and checks the frames. To cover another kind of code, add a case; to cover another kind of DWARF, add an `add_dwarf_app` in `tests/apps/CMakeLists.txt`. mgwhelp doesn't fall back to DbgHelp for modules with DWARF, so Wine's DbgHelp, which reads DWARF too, can't hide its failures.
 
 ### Checks that don't run tests
 
