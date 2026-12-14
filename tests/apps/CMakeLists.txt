@@ -199,6 +199,7 @@ add_test_executable (cxx_inline cxx_inline.cpp)
 add_test_executable (debug_break debug_break.c)
 add_test_executable (debug_events debug_events.c)
 add_test_executable (dialog_box WIN32 dialog_box.c dialog_box_rc.rc)
+add_test_executable (dll_relocated dll_relocated.c)
 add_test_executable (false false.c)
 add_test_executable (fast_fail fast_fail.c)
 add_test_executable (first_chance first_chance.c)
@@ -259,6 +260,22 @@ endif ()
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_compile_options (inline_ranges PRIVATE -O2 -gdwarf-4 -freorder-blocks-and-partition)
 endif ()
+
+# Two copies of a DLL with the same preferred base, which must match
+# DLL_RELOCATED_DLL_BASE in dll_relocated.c, so that the second gets
+# relocated
+add_library (dll_relocated_dll SHARED dll_relocated_dll.c)
+set_target_properties (dll_relocated_dll PROPERTIES PREFIX "")
+if (MSVC)
+    target_link_options (dll_relocated_dll PRIVATE /BASE:0x10000000)
+else ()
+    target_link_options (dll_relocated_dll PRIVATE -Wl,--image-base,0x10000000)
+endif ()
+add_custom_command (TARGET dll_relocated_dll POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:dll_relocated_dll> ${CMAKE_BINARY_DIR}/dll_relocated_dll2.dll
+    VERBATIM
+)
+add_dependencies (dll_relocated dll_relocated_dll)
 
 #
 # The dwarf apps: the same sources (see dwarf.c), built with different debug
