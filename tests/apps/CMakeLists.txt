@@ -296,6 +296,13 @@ if (MINGW)
     add_dwarf_app (_dwarf5 -gdwarf-5)
     add_dwarf_app (_O2_dwarf4 ${DWARF_O2_FLAGS} -gdwarf-4)
     add_dwarf_app (_O2_dwarf5 ${DWARF_O2_FLAGS} -gdwarf-5)
+    # Line tables, with only the DIEs inline functions need (Clang) or no
+    # local variables (GCC)
+    if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        add_dwarf_app (_lines -g1)
+    else ()
+        add_dwarf_app (_lines -gline-tables-only)
+    endif ()
     # Inlining across compilation units
     add_dwarf_app (_lto -O2 -flto)
     # Discards b_unused(), leaving debug information for code at address 0
