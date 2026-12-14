@@ -50,7 +50,7 @@ jobs:
     - if: matrix.language == 'c-cpp'
       run: |
         cmake -S . -B build -G Ninja --toolchain ci/toolchain/x86_64-w64-mingw32-gcc.cmake -DCMAKE_BUILD_TYPE=Debug
-        cmake --build build --target z dwarf libzstd_static libiberty getoptW dwarfstack
+        cmake --build build --target z dwarf libzstd_static libiberty getoptW
     - uses: github/codeql-action/init@v4
       with:
         languages: ${{ matrix.language }}

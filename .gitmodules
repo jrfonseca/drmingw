@@ -8,11 +8,6 @@
 	url = https://github.com/davea42/libdwarf-code
 	shallow = true
 	branch = libdwarf-2.3.4
-[submodule "thirdparty/dwarfstack"]
-	path = thirdparty/dwarfstack
-	url = https://github.com/jrfonseca/dwarfstack
-	branch = drmingw
-	shallow = true
 [submodule "thirdparty/zstd"]
 	path = thirdparty/zstd
 	url = https://github.com/facebook/zstd

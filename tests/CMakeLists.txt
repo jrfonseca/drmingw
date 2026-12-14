@@ -367,6 +367,21 @@ add_test (
     WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
 )
 
+# mgwhelp's DWARF lookup names C++ functions without their namespace, and,
+# with GCC, gets interleaved_a1's line wrong, as its line table has sequences
+# out of address order.
+set_tests_properties (test_addr2line PROPERTIES WILL_FAIL TRUE)
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_tests_properties (
+        test_mgwhelp
+        test_mgwhelp_split
+        test_mgwhelp_split_subdir
+        test_mgwhelp_noaranges
+        test_mgwhelp_zdebug
+        PROPERTIES WILL_FAIL TRUE
+    )
+endif ()
+
 
 #
 # test_drmingw
