@@ -24,6 +24,21 @@ function Exec {
     }
 }
 
+# Download $url to $out, unless already there, and check its SHA256
+function Get-Download {
+    param([string]$url, [string]$sum, [string]$out)
+    if (Test-Path $out -PathType Leaf) {
+        return
+    }
+    Write-Host "Downloading $url ..."
+    Invoke-WebRequest -Uri $url -OutFile "$out.tmp" -UserAgent NativeHost
+    $hash = (Get-FileHash "$out.tmp" -Algorithm SHA256).Hash
+    if ($hash -ne $sum) {
+        throw "${url}: wrong hash: ${hash}"
+    }
+    Move-Item -Force "$out.tmp" $out
+}
+
 
 . .\ci\dependencies.ps1
 
@@ -45,15 +60,7 @@ if ($target -eq 'mingw64') {
 }
 $MINGW_ARCHIVE = Split-Path -leaf $MINGW_URL
 $MINGW_ARCHIVE = "downloads\$MINGW_ARCHIVE"
-if (!(Test-Path $MINGW_ARCHIVE -PathType Leaf)) {
-    Write-Host "Downloading $MINGW_URL ..."
-    Invoke-WebRequest -Uri $MINGW_URL -OutFile $MINGW_ARCHIVE -UserAgent NativeHost
-    $hash = (Get-FileHash $MINGW_ARCHIVE -Algorithm SHA256).Hash
-    if ($hash -ne $MINGW_SUM) {
-        echo "error: ${MINGW_ARCHIVE}: wrong hash: ${hash}"
-        exit 1
-    }
-}
+Get-Download $MINGW_URL $MINGW_SUM $MINGW_ARCHIVE
 New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
 $buildRoot = Convert-Path $buildRoot
 New-Item -ItemType Directory -Force -Path 'downloads\toolchain' | Out-Null
@@ -70,14 +77,7 @@ Exec { g++ --version }
 $DBGHELP_ARCHIVE = "downloads\dbghelp-$target.7z"
 $DBGHELP_DIR = "downloads\dbghelp\$target"
 if (!(Test-Path $DBGHELP_DIR -PathType Container)) {
-    if (!(Test-Path $DBGHELP_ARCHIVE -PathType Leaf)) {
-        Invoke-WebRequest -Uri $DBGHELP_URL -OutFile $DBGHELP_ARCHIVE -UserAgent NativeHost
-        $hash = (Get-FileHash $DBGHELP_ARCHIVE -Algorithm SHA256).Hash
-        if ($hash -ne $DBGHELP_SUM) {
-            echo "error: ${DBGHELP_ARCHIVE}: wrong hash: ${hash}"
-            exit 1
-        }
-    }
+    Get-Download $DBGHELP_URL $DBGHELP_SUM $DBGHELP_ARCHIVE
     Exec { 7z x -y "-o$DBGHELP_DIR" $DBGHELP_ARCHIVE | Out-Null }
 }
 
@@ -86,14 +86,7 @@ $NINJA_DIR = 'downloads\ninja'
 New-Item -ItemType Directory -Force -Path "$NINJA_DIR" | Out-Null
 $NINJA_DIR = Convert-Path $NINJA_DIR
 if (!(Test-Path "$NINJA_DIR\ninja.exe" -PathType Leaf)) {
-    if (!(Test-Path $NINJA_ARCHIVE -PathType Leaf)) {
-        Invoke-WebRequest -Uri $NINJA_URL -OutFile $NINJA_ARCHIVE -UserAgent NativeHost
-        $hash = (Get-FileHash $NINJA_ARCHIVE -Algorithm SHA256).Hash
-        if ($hash -ne $NINJA_SUM) {
-            echo "error: ${NINJA_ARCHIVE}: wrong hash: ${hash}"
-            exit 1
-        }
-    }
+    Get-Download $NINJA_URL $NINJA_SUM $NINJA_ARCHIVE
     Expand-Archive -Path $NINJA_ARCHIVE -DestinationPath $NINJA_DIR -Force
 }
 $Env:Path = "$NINJA_DIR;$Env:Path"
@@ -104,14 +97,7 @@ $NSIS_DIR = "downloads\$(Split-Path -LeafBase $NSIS_ARCHIVE)"
 New-Item -ItemType Directory -Force -Path "$NSIS_DIR" | Out-Null
 $NSIS_DIR = Convert-Path $NSIS_DIR
 if (!(Test-Path "$NSIS_DIR\makensis.exe" -PathType Leaf)) {
-    if (!(Test-Path $NSIS_ARCHIVE -PathType Leaf)) {
-        Invoke-WebRequest -Uri $NSIS_URL -OutFile $NSIS_ARCHIVE -UserAgent NativeHost
-        $hash = (Get-FileHash $NSIS_ARCHIVE -Algorithm SHA256).Hash
-        if ($hash -ne $NSIS_SUM) {
-            echo "error: ${NSIS_ARCHIVE}: wrong hash: ${hash}"
-            exit 1
-        }
-    }
+    Get-Download $NSIS_URL $NSIS_SUM $NSIS_ARCHIVE
     Expand-Archive -Path $NSIS_ARCHIVE -DestinationPath 'downloads' -Force
 }
 $Env:Path = "$NSIS_DIR;$Env:Path"
