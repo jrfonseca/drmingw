@@ -24,6 +24,8 @@
 #include <stdio.h>
 #include <malloc.h>
 
+#include <new>
+
 #include <windows.h>
 #include <psapi.h>
 
@@ -327,7 +329,7 @@ mgwhelp_module_create(struct mgwhelp_process *process, HANDLE hFile, PCWSTR Imag
     DWORD dwFileSizeLo;
     Dwarf_Error error;
 
-    module = (struct mgwhelp_module *)calloc(1, sizeof *module);
+    module = new (std::nothrow) mgwhelp_module();
     if (!module) {
         goto no_module;
     }
@@ -383,13 +385,7 @@ mgwhelp_module_create(struct mgwhelp_process *process, HANDLE hFile, PCWSTR Imag
     module->image_base_vma = PEGetImageBase(module->lpFileBase);
 
     error = 0;
-    if (mgwhelp_dwarf_pe_init(hFile, module->LoadedImageName, 0, 0, &module->dwarf.dbg, &error) ==
-        DW_DLV_OK) {
-        if (dwarf_get_aranges(module->dwarf.dbg, &module->dwarf.aranges,
-                              &module->dwarf.arange_count, &error) == DW_DLV_ERROR) {
-            OutputDebug("MGWHELP: libdwarf error - %s\n", dwarf_errmsg(error));
-        }
-    }
+    mgwhelp_dwarf_pe_init(hFile, module->LoadedImageName, 0, 0, &module->dwarf.dbg, &error);
 
     if (bOwnFile) {
         CloseHandle(hFile);
@@ -407,7 +403,7 @@ no_file_mapping:
         CloseHandle(hFile);
     }
 no_module_name:
-    free(module);
+    delete module;
 no_module:
     return NULL;
 }
@@ -418,17 +414,11 @@ mgwhelp_module_destroy(struct mgwhelp_module *module)
 {
     if (module->dwarf.dbg) {
         Dwarf_Error error = 0;
-        if (module->dwarf.aranges) {
-            for (Dwarf_Signed i = 0; i < module->dwarf.arange_count; ++i) {
-                dwarf_dealloc(module->dwarf.dbg, module->dwarf.aranges[i], DW_DLA_ARANGE);
-            }
-            dwarf_dealloc(module->dwarf.dbg, (void *)module->dwarf.aranges, DW_DLA_LIST);
-        }
         dwarf_pe_finish(module->dwarf.dbg, &error);
     }
 
     UnmapViewOfFile(module->lpFileBase);
-    free(module);
+    delete module;
 }
 
 

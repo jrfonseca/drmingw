@@ -32,9 +32,9 @@
  * .text.unlikely, and dummy() in .text, so the compilation unit gets
  * `DW_AT_low_pc 0` plus DW_AT_ranges, and both main() and the inlined sum()
  * are described by DW_AT_ranges too.  DWARF 4 range lists are relative to the
- * compilation unit's base address (its DW_AT_low_pc), which dwarfstack once
- * confused with the lowest address of the compilation unit's ranges, failing
- * to match any address in main().
+ * compilation unit's base address (its DW_AT_low_pc), not to the lowest
+ * address of the compilation unit's ranges, as dwarfstack once had it, which
+ * failed to match any address in main().
  */
 
 #include <stdlib.h>

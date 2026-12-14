@@ -101,45 +101,6 @@ set (TEST_APPS_GCC_X86_WINDOWS_XFAIL
     dwarf_lto/plain_b
 )
 
-# What mgwhelp's DWARF lookup doesn't do yet:
-# - inlined functions: it reports the line inside them, not their call site;
-# - C++ functions: it names them by DW_AT_name, without namespace and class;
-# - functions with DW_AT_ranges (GCC -O2's main, split in main and main.cold):
-#   no line;
-# - line tables with sequences out of address order (GCC's
-#   -ffunction-sections): the wrong line;
-# - addresses without a function DIE (Clang's -gline-tables-only): no line.
-set (TEST_APPS_XFAIL)
-foreach (TEST_APPS_XFAIL_APP
-         dwarf dwarf_dwarf3 dwarf_dwarf4 dwarf_dwarf5 dwarf_dwarf64 dwarf_g3
-         dwarf_gc dwarf_lines dwarf_lto dwarf_O2_dwarf4 dwarf_O2_dwarf5)
-    foreach (TEST_APPS_XFAIL_CASE
-             inline inline_header inline_nested inline_twice1 inline_twice2
-             cxx_method cxx_static cxx_template cxx_overload)
-        list (APPEND TEST_APPS_XFAIL ${TEST_APPS_XFAIL_APP}/${TEST_APPS_XFAIL_CASE})
-    endforeach ()
-endforeach ()
-list (APPEND TEST_APPS_GCC_XFAIL
-    dwarf_O2_dwarf4/cold
-    dwarf_O2_dwarf4/in_main
-    dwarf_O2_dwarf5/cold
-    dwarf_O2_dwarf5/in_main
-    dwarf_gc/clone
-    dwarf_gc/cold
-    dwarf_gc/in_main
-    dwarf_gc/macro
-    inline_ranges
-)
-set (TEST_APPS_CLANG_XFAIL
-    dwarf_lines/clone
-    dwarf_lines/cold
-    dwarf_lines/in_main
-    dwarf_lines/macro
-    dwarf_lines/plain_a
-    dwarf_lines/plain_b
-    dwarf_lines/static_leaf
-)
-
 if (TEST_APPS AND CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
     message (STATUS "Test apps: none run, as there's no CMAKE_CROSSCOMPILING_EMULATOR")
     set (TEST_APPS_DIRS)
@@ -230,15 +191,8 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
                 (TEST_APP_NAME IN_LIST TEST_APPS_AARCH64_XFAIL OR TEST_APP_ID IN_LIST TEST_APPS_AARCH64_XFAIL))
                 set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
             endif ()
-            if (TEST_APP_ID IN_LIST TEST_APPS_XFAIL)
-                set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
-            endif ()
             if (TEST_APPS_COMPILER_ID STREQUAL "GNU" AND
                 (TEST_APP_NAME IN_LIST TEST_APPS_GCC_XFAIL OR TEST_APP_ID IN_LIST TEST_APPS_GCC_XFAIL))
-                set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
-            endif ()
-            if (TEST_APPS_COMPILER_ID STREQUAL "Clang" AND
-                (TEST_APP_NAME IN_LIST TEST_APPS_CLANG_XFAIL OR TEST_APP_ID IN_LIST TEST_APPS_CLANG_XFAIL))
                 set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
             endif ()
             if (TEST_APPS_COMPILER_ID STREQUAL "GNU" AND TEST_APPS_ARCH STREQUAL "x86" AND NOT TEST_APPS_WINE AND

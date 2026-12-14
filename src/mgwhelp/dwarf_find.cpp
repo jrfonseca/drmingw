@@ -29,343 +29,129 @@
  */
 
 
+
 #include "dwarf_find.h"
 
 #include <windows.h>
 
-#include <cassert>
-#include <cstdlib>
+#include <algorithm>
 #include <cstring>
-#include <stdlib.h>
-#include <vector>
+#include <utility>
 
 #include "dwarf.h"
 #include "libdwarf.h"
 #include "outdbg.h"
 
-static int
-create_aranges(Dwarf_Debug dbg, std::vector<My_Arange *> &myrec, Dwarf_Error *error);
 
-static char unknown[] = {'?', '?', '\0'};
+/*
+ * libdwarf aborts on errors when given no Dwarf_Error to return them in, so
+ * every call gets one of these, which frees the error, if any.
+ */
+class Error
+{
+public:
+    explicit Error(Dwarf_Debug dbg) : dbg(dbg) {}
+    ~Error() { reset(); }
+    Error(const Error &) = delete;
+    Error &operator=(const Error &) = delete;
+
+    operator Dwarf_Error *()
+    {
+        reset();
+        return &error;
+    }
+
+private:
+    void reset()
+    {
+        if (error) {
+            dwarf_dealloc_error(dbg, error);
+            error = nullptr;
+        }
+    }
+
+    Dwarf_Debug dbg;
+    Dwarf_Error error = nullptr;
+};
+
+
+class Die
+{
+public:
+    Die() = default;
+    ~Die() { reset(); }
+    Die(const Die &) = delete;
+    Die &operator=(const Die &) = delete;
+    Die(Die &&other) noexcept : die(other.die) { other.die = nullptr; }
+    Die &operator=(Die &&other) noexcept
+    {
+        std::swap(die, other.die);
+        return *this;
+    }
+
+    operator Dwarf_Die() const { return die; }
+
+    Dwarf_Die *out()
+    {
+        reset();
+        return &die;
+    }
+
+private:
+    void reset()
+    {
+        if (die) {
+            dwarf_dealloc_die(die);
+            die = nullptr;
+        }
+    }
+
+    Dwarf_Die die = nullptr;
+};
+
+
+class Attribute
+{
+public:
+    Attribute() = default;
+    ~Attribute()
+    {
+        if (attr) {
+            dwarf_dealloc_attribute(attr);
+        }
+    }
+    Attribute(const Attribute &) = delete;
+    Attribute &operator=(const Attribute &) = delete;
+
+    operator Dwarf_Attribute() const { return attr; }
+    Dwarf_Attribute *out() { return &attr; }
+
+private:
+    Dwarf_Attribute attr = nullptr;
+};
 
 
 static bool
-search_func(Dwarf_Debug dbg,
-            Dwarf_Die *die,
-            Dwarf_Addr addr,
-            unsigned int *offset_addr,
-            std::string &rlt_func)
+getudata(Dwarf_Debug dbg, Dwarf_Die die, Dwarf_Half attrnum, Dwarf_Unsigned *value)
 {
-    Dwarf_Die spec_die;
-    Dwarf_Die child_die;
-    Dwarf_Die sibling_die;
-    Dwarf_Error de;
-    Dwarf_Half tag, return_form;
-    Dwarf_Unsigned lopc, hipc;
-    Dwarf_Off ref;
-    Dwarf_Attribute sub_at, spec_at;
-    char *func0;
-    int ret;
-    enum Dwarf_Form_Class return_class;
-    bool result;
-
-    do {
-        if (dwarf_tag(*die, &tag, &de) != DW_DLV_OK) {
-            OutputDebug("MGWHELP: dwarf_tag failed - %s", dwarf_errmsg(de));
-            goto cont_search;
-        }
-
-        if (tag == DW_TAG_subprogram) {
-            if (dwarf_lowpc(*die, &lopc, &de) != DW_DLV_OK ||
-                dwarf_highpc_b(*die, &hipc, &return_form, &return_class, &de) != DW_DLV_OK)
-                goto cont_search;
-            if (return_class == DW_FORM_CLASS_CONSTANT)
-                hipc += lopc;
-            if (addr < lopc || addr >= hipc)
-                goto cont_search;
-
-            /* Found it! */
-
-            *offset_addr = addr - lopc;
-            rlt_func = unknown;
-            ret = dwarf_attr(*die, DW_AT_name, &sub_at, &de);
-            if (ret == DW_DLV_ERROR)
-                return false;
-            if (ret == DW_DLV_OK) {
-                if (dwarf_formstring(sub_at, &func0, &de) == DW_DLV_OK)
-                    rlt_func = func0;
-                dwarf_dealloc(dbg, sub_at, DW_DLA_ATTR);
-                return true;
-            }
-
-            ret = dwarf_attr(*die, DW_AT_linkage_name, &sub_at, &de);
-            if (ret == DW_DLV_ERROR)
-                return false;
-            if (ret == DW_DLV_OK) {
-                if (dwarf_formstring(sub_at, &func0, &de) == DW_DLV_OK)
-                    rlt_func = func0;
-                dwarf_dealloc(dbg, sub_at, DW_DLA_ATTR);
-                return true;
-            }
-
-            ret = dwarf_attr(*die, DW_AT_MIPS_linkage_name, &sub_at, &de);
-            if (ret == DW_DLV_ERROR)
-                return false;
-            if (ret == DW_DLV_OK) {
-                if (dwarf_formstring(sub_at, &func0, &de) == DW_DLV_OK)
-                    rlt_func = func0;
-                dwarf_dealloc(dbg, sub_at, DW_DLA_ATTR);
-                return true;
-            }
-
-            /*
-             * If DW_AT_name is not present, but DW_AT_specification is
-             * present, then probably the actual name is in the DIE
-             * referenced by DW_AT_specification.
-             */
-            if (dwarf_attr(*die, DW_AT_specification, &spec_at, &de) != DW_DLV_OK)
-                return false;
-            if (dwarf_global_formref(spec_at, &ref, &de) != DW_DLV_OK) {
-                dwarf_dealloc(dbg, spec_at, DW_DLA_ATTR);
-                return false;
-            }
-            if (dwarf_offdie_b(dbg, ref, 1, &spec_die, &de) != DW_DLV_OK) {
-                dwarf_dealloc(dbg, spec_at, DW_DLA_ATTR);
-                return false;
-            }
-            if (dwarf_diename(spec_die, &func0, &de) == DW_DLV_OK)
-                rlt_func = func0;
-            dwarf_dealloc(dbg, spec_die, DW_DLA_DIE);
-            dwarf_dealloc(dbg, spec_at, DW_DLA_ATTR);
-            return true;
-        }
-
-cont_search:
-
-        /* Recurse into children. */
-        ret = dwarf_child(*die, &child_die, &de);
-        if (ret == DW_DLV_ERROR)
-            OutputDebug("MGWHELP: dwarf_child failed - %s\n", dwarf_errmsg(de));
-        else if (ret == DW_DLV_OK) {
-            result = search_func(dbg, &child_die, addr, offset_addr, rlt_func);
-            dwarf_dealloc(dbg, child_die, DW_DLA_DIE);
-            if (result) {
-                return true;
-            }
-        }
-
-        /* Advance to next sibling. */
-        ret = dwarf_siblingof_b(dbg, *die, 1, &sibling_die, &de);
-        if (ret != DW_DLV_OK) {
-            if (ret == DW_DLV_ERROR)
-                OutputDebug("MGWHELP: dwarf_siblingof_b failed - %s\n", dwarf_errmsg(de));
-            return false;
-        }
-        dwarf_dealloc(dbg, *die, DW_DLA_DIE);
-        *die = sibling_die;
-    } while (true);
+    Error error(dbg);
+    Attribute attr;
+    return dwarf_attr(die, attrnum, attr.out(), error) == DW_DLV_OK &&
+           dwarf_formudata(attr, value, error) == DW_DLV_OK;
 }
 
 
-bool
-dwarf_find_symbol(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_symbol_info *info)
+/*
+ * Address ranges.  Those that start at 0 are of code that the linker
+ * discarded (e.g., with --gc-sections), so they're left out.
+ */
+
+static void
+add_range(std::vector<dwarf_range> &ranges, Dwarf_Addr low, Dwarf_Addr high)
 {
-    bool result = false;
-    Dwarf_Error error = 0;
-
-    Dwarf_Debug dbg = dwarf->dbg;
-
-    Dwarf_Arange arange;
-    if (!dwarf->aranges ||
-        dwarf_get_arange(dwarf->aranges, dwarf->arange_count, addr, &arange, &error) != DW_DLV_OK) {
-        if (dwarf->my_aranges.empty()) {
-            if (create_aranges(dbg, dwarf->my_aranges, &error) == DW_DLV_ERROR) {
-                goto no_arange;
-            }
-        }
-        if (dwarf_get_arange((Dwarf_Arange *)dwarf->my_aranges.data(), dwarf->my_aranges.size(),
-                             addr, &arange, &error) != DW_DLV_OK) {
-            goto no_arange;
-        }
+    if (low && high > low) {
+        ranges.push_back({low, high});
     }
-
-    Dwarf_Off cu_die_offset;
-    if (dwarf_get_cu_die_offset(arange, &cu_die_offset, &error) != DW_DLV_OK) {
-        goto no_die_offset;
-    }
-
-    Dwarf_Die cu_die;
-    if (dwarf_offdie_b(dbg, cu_die_offset, 1, &cu_die, &error) != DW_DLV_OK) {
-        goto no_cu_die;
-    }
-
-    result = search_func(dbg, &cu_die, addr, &info->offset_addr, info->functionname);
-
-    dwarf_dealloc(dbg, cu_die, DW_DLA_DIE);
-no_cu_die:;
-no_die_offset:;
-no_arange:
-    if (error) {
-        OutputDebug("MGWHELP: libdwarf error - %s\n", dwarf_errmsg(error));
-    }
-    return result;
-}
-
-bool
-dwarf_find_line(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_line_info *info)
-{
-    bool result = false;
-    Dwarf_Error error = 0;
-    std::string symbol_name;
-    unsigned int offset_addr;
-
-    Dwarf_Debug dbg = dwarf->dbg;
-
-    Dwarf_Arange arange;
-    if (!dwarf->aranges ||
-        dwarf_get_arange(dwarf->aranges, dwarf->arange_count, addr, &arange, &error) != DW_DLV_OK) {
-        if (dwarf->my_aranges.empty()) {
-            if (create_aranges(dbg, dwarf->my_aranges, &error) == DW_DLV_ERROR) {
-                goto no_arange;
-            }
-        }
-        if (dwarf_get_arange((Dwarf_Arange *)dwarf->my_aranges.data(), dwarf->my_aranges.size(),
-                             addr, &arange, &error) != DW_DLV_OK) {
-            goto no_arange;
-        }
-    }
-
-    Dwarf_Off cu_die_offset;
-    if (dwarf_get_cu_die_offset(arange, &cu_die_offset, &error) != DW_DLV_OK) {
-        goto no_die_offset;
-    }
-
-    Dwarf_Die cu_die;
-    if (dwarf_offdie_b(dbg, cu_die_offset, 1, &cu_die, &error) != DW_DLV_OK) {
-        goto no_cu_die;
-    }
-
-    if (!search_func(dbg, &cu_die, addr, &offset_addr, symbol_name)) {
-        goto no_func;
-    }
-
-    Dwarf_Unsigned version;
-    Dwarf_Small table_count;
-    Dwarf_Line_Context context;
-    version = 0;
-    table_count = 0;
-    context = 0;
-    if (dwarf_srclines_b(cu_die, &version, &table_count, &context, &error) != DW_DLV_OK) {
-        goto no_linecontext;
-    }
-
-    Dwarf_Line *linebuf;
-    Dwarf_Signed linecount;
-    if (dwarf_srclines_from_linecontext(context, &linebuf, &linecount, &error) != DW_DLV_OK) {
-        goto no_srclines;
-    }
-
-    Dwarf_Unsigned lineno, plineno;
-    Dwarf_Addr lineaddr, plineaddr;
-    char *file, *pfile;
-    plineaddr = ~0ULL;
-    plineno = lineno = 0;
-    pfile = file = nullptr;
-    Dwarf_Signed i;
-
-    i = 0;
-    while (i < linecount) {
-        if (dwarf_lineaddr(linebuf[i], &lineaddr, &error) != DW_DLV_OK) {
-            OutputDebug("MGWHELP: dwarf_lineaddr failed - %s\n", dwarf_errmsg(error));
-            break;
-        }
-
-        if (lineaddr == 0) {
-            /* Per dwarfdump/print_lines.c, The SN Systems Linker generates
-             * line records with addr=0, when dealing with linkonce symbols
-             * and no stripping.  We need to skip records that do not have
-             * ís_addr_set.
-             */
-            ++i;
-            while (i < linecount) {
-                Dwarf_Bool has_is_addr_set = FALSE;
-                if (dwarf_line_is_addr_set(linebuf[i], &has_is_addr_set, &error) != DW_DLV_OK) {
-                    OutputDebug("MGWHELP: dwarf_line_is_addr_set failed - %s\n",
-                                dwarf_errmsg(error));
-                    has_is_addr_set = FALSE;
-                }
-                if (has_is_addr_set) {
-                    break;
-                }
-                ++i;
-            }
-            continue;
-        }
-
-        if (addr > plineaddr && addr < lineaddr) {
-            // Lines are past the address
-            lineno = plineno;
-            file = pfile;
-            pfile = nullptr;
-            result = true;
-            break;
-        }
-
-        if (dwarf_lineno(linebuf[i], &lineno, &error) != DW_DLV_OK) {
-            OutputDebug("MGWHELP: dwarf_lineno failed - %s\n", dwarf_errmsg(error));
-            break;
-        }
-
-        if (dwarf_linesrc(linebuf[i], &file, &error) != DW_DLV_OK) {
-            OutputDebug("MGWHELP: dwarf_linesrc failed - %s\n", dwarf_errmsg(error));
-        }
-
-        if (addr == lineaddr) {
-            // Exact match
-            result = true;
-            break;
-        }
-
-        plineaddr = lineaddr;
-        plineno = lineno;
-        if (pfile) {
-            dwarf_dealloc(dbg, pfile, DW_DLA_STRING);
-        }
-        pfile = file;
-        file = NULL;
-        ++i;
-    }
-
-    if (result && file) {
-        // File names in DWARF are in the ANSI code page
-        int len = MultiByteToWideChar(CP_ACP, 0, file, -1, nullptr, 0);
-        if (len > 0) {
-            info->filename.resize(len);
-            MultiByteToWideChar(CP_ACP, 0, file, -1, &info->filename[0], len);
-            info->filename.resize(len - 1);
-        }
-        info->line = lineno;
-        info->offset_addr = offset_addr;
-    }
-    if (file) {
-        dwarf_dealloc(dbg, file, DW_DLA_STRING);
-    }
-    if (pfile) {
-        dwarf_dealloc(dbg, pfile, DW_DLA_STRING);
-    }
-
-no_srclines:;
-    dwarf_srclines_dealloc_b(context);
-no_linecontext:;
-no_func:
-    dwarf_dealloc(dbg, cu_die, DW_DLA_DIE);
-no_cu_die:;
-no_die_offset:;
-no_arange:
-    if (error) {
-        OutputDebug("MGWHELP: libdwarf error - %s\n", dwarf_errmsg(error));
-    }
-    return result;
 }
 
 static int
@@ -387,103 +173,67 @@ getlowhighpc(Dwarf_Die die, Dwarf_Addr *lowpc_out, Dwarf_Addr *highpc_out, Dwarf
             return DW_DLV_OK;
         }
     }
-    /*  Cannot check ranges yet, we don't know the ranges base
-        offset yet. */
     return DW_DLV_NO_ENTRY;
 }
 
-/* Based on 'examplev' in 'checkexamples.c'.
-   There is another example in 'check_comp_dir()' in 'findfuncbypc.c',
-   but it seems wrong because the base address is not read from 'DW_AT_low_pc' of the CU die.
+/*
+ * DWARF 2-4 .debug_ranges.  Entries are relative to the base address, which is
+ * the compilation unit's DW_AT_low_pc until a base address selection entry
+ * changes it.
  */
 static int
 record_range(Dwarf_Debug dbg,
              Dwarf_Die die,
-             std::vector<My_Arange *> &myrec,
-             Dwarf_Off info_offset,
-             Dwarf_Error *error)
+             Dwarf_Unsigned rangesoffset,
+             Dwarf_Addr base,
+             std::vector<dwarf_range> &ranges)
 {
+    Error error(dbg);
+    Dwarf_Ranges *rangesbuf = nullptr;
     Dwarf_Signed count = 0;
-    Dwarf_Off realoffset = 0;
-    Dwarf_Ranges *rangesbuf = 0;
-    Dwarf_Unsigned bytecount = 0;
-    int res = 0;
-    Dwarf_Unsigned base_address = 0;
-    Dwarf_Bool have_base_addr = FALSE;
-    Dwarf_Bool have_rangesoffset = FALSE;
-    Dwarf_Unsigned rangesoffset = (Dwarf_Unsigned)info_offset;
-
-    /*  Find the ranges for a specific DIE */
-    res = dwarf_get_ranges_baseaddress(dbg, die, &have_base_addr, &base_address, &have_rangesoffset,
-                                       &rangesoffset, error);
-    if (res == DW_DLV_ERROR) {
-        /* Just pretend not an error. */
-        dwarf_dealloc_error(dbg, *error);
-        *error = 0;
-    }
-
-    res = dwarf_get_ranges_b(dbg, rangesoffset, die, &realoffset, &rangesbuf, &count, &bytecount,
-                             error);
+    int res = dwarf_get_ranges_b(dbg, rangesoffset, die, nullptr, &rangesbuf, &count, nullptr,
+                                 error);
     if (res != DW_DLV_OK) {
         return res;
     }
-    Dwarf_Signed i = 0;
-    for (i = 0; i < count; ++i) {
-        Dwarf_Ranges *cur = rangesbuf + i;
-        Dwarf_Addr base = base_address;
-        Dwarf_Addr lowpc;
-        Dwarf_Addr highpc;
-
+    for (Dwarf_Signed i = 0; i < count; ++i) {
+        const Dwarf_Ranges *cur = rangesbuf + i;
         switch (cur->dwr_type) {
         case DW_RANGES_ENTRY:
-            lowpc = cur->dwr_addr1 + base;
-            highpc = cur->dwr_addr2 + base;
-            myrec.push_back(new My_Arange{0, lowpc, highpc - lowpc, info_offset, dbg, 0});
+            add_range(ranges, cur->dwr_addr1 + base, cur->dwr_addr2 + base);
             break;
         case DW_RANGES_ADDRESS_SELECTION:
-            // XXX: base is reset for every entry, so this has no effect
-            base = cur->dwr_addr2; // NOLINT(clang-analyzer-deadcode.DeadStores)
-            break;
-        case DW_RANGES_END:
+            base = cur->dwr_addr2;
             break;
         default:
-            fprintf(stderr,
-                    "Impossible debug_ranges content!"
-                    " enum val %d \n",
-                    (int)cur->dwr_type);
-            return DW_DLV_ERROR;
+            break;
         }
     }
     dwarf_dealloc_ranges(dbg, rangesbuf, count);
-
     return DW_DLV_OK;
 }
 
-/* Based on 'example_rnglist_for_attribute()' in 'checkexamples.c'. */
+/*
+ * DWARF 5 .debug_rnglists, referred to by offset, or by index
+ * (DW_FORM_rnglistx).  libdwarf applies base addresses itself.
+ */
 static int
-record_rnglist_for_attribute(Dwarf_Debug dbg,
-                             Dwarf_Attribute attr,
-                             Dwarf_Unsigned attrvalue,
-                             Dwarf_Half form,
-                             std::vector<My_Arange *> &myrec,
-                             Dwarf_Off info_offset,
-                             Dwarf_Error *error)
+record_rnglist(Dwarf_Debug dbg,
+               Dwarf_Attribute attr,
+               Dwarf_Half form,
+               Dwarf_Unsigned attrvalue,
+               std::vector<dwarf_range> &ranges)
 {
-    /*  attrvalue must be the DW_AT_ranges
-        DW_FORM_rnglistx or DW_FORM_sec_offset value
-        extracted from attr. */
-    int res = 0;
-    Dwarf_Unsigned entries_count;
-    Dwarf_Unsigned global_offset_of_rle_set;
-    Dwarf_Rnglists_Head rnglhead = 0;
-    Dwarf_Unsigned i = 0;
-
-    res = dwarf_rnglists_get_rle_head(attr, form, attrvalue, &rnglhead, &entries_count,
-                                      &global_offset_of_rle_set, error);
+    Error error(dbg);
+    Dwarf_Unsigned entries_count = 0;
+    Dwarf_Unsigned global_offset_of_rle_set = 0;
+    Dwarf_Rnglists_Head rnglhead = nullptr;
+    int res = dwarf_rnglists_get_rle_head(attr, form, attrvalue, &rnglhead, &entries_count,
+                                          &global_offset_of_rle_set, error);
     if (res != DW_DLV_OK) {
         return res;
     }
-    for (i = 0; i < entries_count; ++i) {
+    for (Dwarf_Unsigned i = 0; i < entries_count; ++i) {
         unsigned entrylen = 0;
         unsigned code = 0;
         Dwarf_Unsigned rawlowpc = 0;
@@ -491,161 +241,493 @@ record_rnglist_for_attribute(Dwarf_Debug dbg,
         Dwarf_Bool debug_addr_unavailable = FALSE;
         Dwarf_Unsigned lowpc = 0;
         Dwarf_Unsigned highpc = 0;
-
-        /*  Actual addresses are most likely what one
-            wants to know, not the lengths/offsets
-            recorded in .debug_rnglists. */
-        res =
-            dwarf_get_rnglists_entry_fields_a(rnglhead, i, &entrylen, &code, &rawlowpc, &rawhighpc,
-                                              &debug_addr_unavailable, &lowpc, &highpc, error);
-        if (res != DW_DLV_OK) {
-            dwarf_dealloc_rnglists_head(rnglhead);
-            return res;
-        }
-        if (code == DW_RLE_end_of_list) {
-            /* we are done */
+        res = dwarf_get_rnglists_entry_fields_a(rnglhead, i, &entrylen, &code, &rawlowpc,
+                                                &rawhighpc, &debug_addr_unavailable, &lowpc,
+                                                &highpc, error);
+        if (res != DW_DLV_OK || code == DW_RLE_end_of_list) {
             break;
         }
-        if (code == DW_RLE_base_addressx || code == DW_RLE_base_address) {
-            /*  We do not need to use these, they
-                have been accounted for already. */
+        if (code == DW_RLE_base_addressx || code == DW_RLE_base_address ||
+            debug_addr_unavailable) {
             continue;
         }
-        if (debug_addr_unavailable) {
-            /* lowpc and highpc are not real addresses */
-            continue;
-        }
-        /*  Here do something with lowpc and highpc, these
-            are real addresses */
-        myrec.push_back(new My_Arange{0, lowpc, highpc - lowpc, info_offset, dbg, 0});
+        add_range(ranges, lowpc, highpc);
     }
     dwarf_dealloc_rnglists_head(rnglhead);
     return DW_DLV_OK;
 }
 
-/* Based on 'print_die_data_i() in 'simplereader.c'. */
-static int
-record_rnglist(Dwarf_Debug dbg,
-               Dwarf_Die cur_die,
-               std::vector<My_Arange *> &myrec,
-               Dwarf_Off info_offset,
-               Dwarf_Error *error)
+/*
+ * The address ranges of a compilation unit, function, inlined function or
+ * lexical block, from DW_AT_low_pc/DW_AT_high_pc, or else DW_AT_ranges.
+ * Returns false if it has neither.
+ */
+static bool
+record_die(Dwarf_Debug dbg, Dwarf_Die die, Dwarf_Addr cu_base, std::vector<dwarf_range> &ranges)
 {
-    Dwarf_Attribute attr = nullptr;
-    int res = DW_DLV_OK;
-    Dwarf_Unsigned attrvalue = 0;
-    Dwarf_Half form = 0;
+    Error error(dbg);
 
-    res = dwarf_attr(cur_die, DW_AT_ranges, &attr, error);
-    if (res != DW_DLV_OK)
-        return res;
-
-    res = dwarf_whatform(attr, &form, error);
-    if (res == DW_DLV_OK) {
-        if (form == DW_FORM_rnglistx) {
-            res = dwarf_formudata(attr, &attrvalue, error);
-        } else {
-            assert(form == DW_FORM_sec_offset);
-            res = dwarf_global_formref(attr, &attrvalue, error);
-        }
-        if (res == DW_DLV_OK) {
-            res =
-                record_rnglist_for_attribute(dbg, attr, attrvalue, form, myrec, info_offset, error);
-        }
-    }
-    dwarf_dealloc(dbg, attr, DW_DLA_ATTR);
-
-    return res;
-}
-
-static int
-record_die(Dwarf_Debug dbg,
-           Dwarf_Die cur_die,
-           int is_info,
-           int in_level,
-           std::vector<My_Arange *> &myrec,
-           Dwarf_Error *error)
-{
-    Dwarf_Off info_offset, cu_offset;
     Dwarf_Addr lowpc = 0;
     Dwarf_Addr highpc = 0;
-    int res;
-
-    res = dwarf_dieoffset(cur_die, &info_offset, error);
-    if (res != DW_DLV_OK)
-        return res;
-    dwarf_die_CU_offset(cur_die, &cu_offset, error);
-    if (res != DW_DLV_OK)
-        return res;
-    info_offset -= cu_offset;
-
-    res = getlowhighpc(cur_die, &lowpc, &highpc, error);
-    if (res == DW_DLV_OK) {
-        myrec.push_back(new My_Arange{0, lowpc, highpc - lowpc, info_offset, dbg, 0});
-    } else {
-        Dwarf_Attribute attr = 0;
-        Dwarf_Half version = 0;
-        Dwarf_Half offset_size = 0;
-        res = dwarf_attr(cur_die, DW_AT_ranges, &attr, error);
-        if (res != DW_DLV_OK)
-            return res;
-        res = dwarf_get_version_of_die(cur_die, &version, &offset_size);
-        if (res != DW_DLV_OK)
-            return res;
-
-        if (version <= 4) {
-            res = record_range(dbg, cur_die, myrec, info_offset, error);
-        } else {
-            res = record_rnglist(dbg, cur_die, myrec, info_offset, error);
-        }
-        if (res != DW_DLV_OK)
-            return res;
+    if (getlowhighpc(die, &lowpc, &highpc, error) == DW_DLV_OK) {
+        add_range(ranges, lowpc, highpc);
+        return true;
     }
-    return DW_DLV_OK;
+
+    Attribute attr;
+    if (dwarf_attr(die, DW_AT_ranges, attr.out(), error) != DW_DLV_OK) {
+        return false;
+    }
+
+    Dwarf_Half form = 0;
+    Dwarf_Unsigned attrvalue = 0;
+    if (dwarf_whatform(attr, &form, error) != DW_DLV_OK) {
+        return false;
+    }
+    int res;
+    if (form == DW_FORM_sec_offset) {
+        Dwarf_Off offset = 0;
+        res = dwarf_global_formref(attr, &offset, error);
+        attrvalue = offset;
+    } else {
+        // DW_FORM_rnglistx, or DWARF 2-3's DW_FORM_data4/8
+        res = dwarf_formudata(attr, &attrvalue, error);
+    }
+    if (res != DW_DLV_OK) {
+        return false;
+    }
+
+    Dwarf_Half version = 0;
+    Dwarf_Half offset_size = 0;
+    if (dwarf_get_version_of_die(die, &version, &offset_size) != DW_DLV_OK) {
+        return false;
+    }
+
+    if (version <= 4) {
+        record_range(dbg, die, attrvalue, cu_base, ranges);
+    } else {
+        record_rnglist(dbg, attr, form, attrvalue, ranges);
+    }
+    return true;
 }
 
-int
-create_aranges(Dwarf_Debug dbg, std::vector<My_Arange *> &myrec, Dwarf_Error *error)
+static bool
+ranges_contain(const std::vector<dwarf_range> &ranges, Dwarf_Addr addr, Dwarf_Addr *low)
 {
-    Dwarf_Unsigned abbrev_offset = 0;
-    Dwarf_Half address_size = 0;
-    Dwarf_Half version_stamp = 0;
-    Dwarf_Half offset_size = 0;
-    Dwarf_Half extension_size = 0;
-    Dwarf_Sig8 signature;
-    Dwarf_Unsigned typeoffset = 0;
-    Dwarf_Unsigned next_cu_header = 0;
-    Dwarf_Half header_cu_type = 0;
-    Dwarf_Bool is_info = TRUE;
-    int res = DW_DLV_OK;
+    for (const dwarf_range &range : ranges) {
+        if (range.low <= addr && addr < range.high) {
+            *low = range.low;
+            return true;
+        }
+    }
+    return false;
+}
+
+
+/*
+ * The compilation units and their address ranges, read once, so that neither
+ * .debug_aranges, which Clang doesn't emit, nor the ranges' hull, which may
+ * span other units' code, is needed.
+ */
+static void
+create_aranges(dwarf_module *dwarf)
+{
+    if (dwarf->cus_loaded) {
+        return;
+    }
+    dwarf->cus_loaded = true;
+
+    Dwarf_Debug dbg = dwarf->dbg;
+    Error error(dbg);
 
     while (true) {
-        Dwarf_Die cu_die = NULL;
+        Die cu_die;
         Dwarf_Unsigned cu_header_length = 0;
-
-        memset(&signature, 0, sizeof(signature));
-        res = dwarf_next_cu_header_e(dbg, is_info, &cu_die, &cu_header_length, &version_stamp,
-                                     &abbrev_offset, &address_size, &offset_size, &extension_size,
-                                     &signature, &typeoffset, &next_cu_header, &header_cu_type,
-                                     error);
-        if (res == DW_DLV_ERROR) {
-            return res;
+        Dwarf_Half version_stamp = 0;
+        Dwarf_Unsigned abbrev_offset = 0;
+        Dwarf_Half address_size = 0;
+        Dwarf_Half offset_size = 0;
+        Dwarf_Half extension_size = 0;
+        Dwarf_Sig8 signature;
+        Dwarf_Unsigned typeoffset = 0;
+        Dwarf_Unsigned next_cu_header = 0;
+        Dwarf_Half header_cu_type = 0;
+        memset(&signature, 0, sizeof signature);
+        if (dwarf_next_cu_header_e(dbg, TRUE, cu_die.out(), &cu_header_length, &version_stamp,
+                                   &abbrev_offset, &address_size, &offset_size, &extension_size,
+                                   &signature, &typeoffset, &next_cu_header, &header_cu_type,
+                                   error) != DW_DLV_OK) {
+            break;
         }
-        if (res == DW_DLV_NO_ENTRY) {
-            if (is_info == TRUE) {
-                /*  Done with .debug_info, now check for
-                    .debug_types. */
-                is_info = FALSE;
+
+        dwarf_cu cu;
+        if (dwarf_dieoffset(cu_die, &cu.die_offset, error) != DW_DLV_OK) {
+            continue;
+        }
+        Dwarf_Addr lowpc = 0;
+        if (dwarf_lowpc(cu_die, &lowpc, error) == DW_DLV_OK) {
+            cu.base = lowpc;
+        }
+        record_die(dbg, cu_die, cu.base, cu.ranges);
+        dwarf->cus.push_back(std::move(cu));
+    }
+}
+
+/*
+ * Calls func on the compilation units that may hold addr: first those whose
+ * ranges do, then those with no ranges at all, until it returns true.
+ */
+template <typename Func>
+static bool
+for_each_cu(dwarf_module *dwarf, Dwarf_Addr addr, Func func)
+{
+    create_aranges(dwarf);
+
+    for (dwarf_cu &cu : dwarf->cus) {
+        Dwarf_Addr low;
+        if (ranges_contain(cu.ranges, addr, &low) && func(cu)) {
+            return true;
+        }
+    }
+    for (dwarf_cu &cu : dwarf->cus) {
+        if (cu.ranges.empty() && func(cu)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+/*
+ * The line table, read once per compilation unit.  Rows can only be compared
+ * with those of the same sequence, as sequences need not be in address order,
+ * so each row becomes a span up to the next row of its sequence, and the spans
+ * are sorted.  Sequences at address 0 are of code the linker discarded.
+ */
+static void
+load_lines(Dwarf_Debug dbg, dwarf_cu &cu)
+{
+    if (cu.lines_loaded) {
+        return;
+    }
+    cu.lines_loaded = true;
+
+    Error error(dbg);
+
+    Die cu_die;
+    if (dwarf_offdie_b(dbg, cu.die_offset, TRUE, cu_die.out(), error) != DW_DLV_OK) {
+        return;
+    }
+
+    Dwarf_Unsigned version = 0;
+    Dwarf_Small table_count = 0;
+    Dwarf_Line_Context context = nullptr;
+    if (dwarf_srclines_b(cu_die, &version, &table_count, &context, error) != DW_DLV_OK) {
+        return;
+    }
+
+    Dwarf_Line *linebuf = nullptr;
+    Dwarf_Signed linecount = 0;
+    if (table_count == 1 &&
+        dwarf_srclines_from_linecontext(context, &linebuf, &linecount, error) == DW_DLV_OK) {
+        cu.line_version = version;
+
+        bool in_sequence = false;
+        Dwarf_Addr sequence_addr = 0;
+        dwarf_line_span prev = {};
+        for (Dwarf_Signed i = 0; i < linecount; ++i) {
+            Dwarf_Addr lineaddr = 0;
+            Dwarf_Bool end_sequence = FALSE;
+            if (dwarf_lineaddr(linebuf[i], &lineaddr, error) != DW_DLV_OK ||
+                dwarf_lineendsequence(linebuf[i], &end_sequence, error) != DW_DLV_OK) {
+                break;
+            }
+
+            if (in_sequence && lineaddr > prev.low && sequence_addr) {
+                prev.high = lineaddr;
+                cu.lines.push_back(prev);
+            }
+
+            if (end_sequence) {
+                in_sequence = false;
                 continue;
             }
-            /*  No more CUs to read! Never found
-                what we were looking for in either
-                .debug_info or .debug_types. */
-            return res;
+            if (!in_sequence) {
+                in_sequence = true;
+                sequence_addr = lineaddr;
+            }
+
+            Dwarf_Unsigned lineno = 0;
+            Dwarf_Unsigned fileno = 0;
+            dwarf_lineno(linebuf[i], &lineno, error);
+            dwarf_line_srcfileno(linebuf[i], &fileno, error);
+            prev = {lineaddr, 0, lineno, fileno};
         }
-        /*  We have the cu_die . */
-        record_die(dbg, cu_die, is_info, 0, myrec, error);
-        dwarf_dealloc_die(cu_die);
+
+        std::stable_sort(cu.lines.begin(), cu.lines.end(),
+                         [](const dwarf_line_span &a, const dwarf_line_span &b) {
+                             return a.low < b.low;
+                         });
     }
-    return res;
+    dwarf_srclines_dealloc_b(context);
+
+    char **srcfiles = nullptr;
+    Dwarf_Signed filecount = 0;
+    if (dwarf_srcfiles(cu_die, &srcfiles, &filecount, error) == DW_DLV_OK) {
+        for (Dwarf_Signed i = 0; i < filecount; ++i) {
+            cu.files.emplace_back(srcfiles[i]);
+            dwarf_dealloc(dbg, srcfiles[i], DW_DLA_STRING);
+        }
+        dwarf_dealloc(dbg, (void *)srcfiles, DW_DLA_LIST);
+    }
+}
+
+static const dwarf_line_span *
+find_line_span(const dwarf_cu &cu, Dwarf_Addr addr)
+{
+    auto it = std::upper_bound(
+        cu.lines.begin(), cu.lines.end(), addr,
+        [](Dwarf_Addr a, const dwarf_line_span &span) { return a < span.low; });
+    if (it == cu.lines.begin()) {
+        return nullptr;
+    }
+    --it;
+    return addr < it->high ? &*it : nullptr;
+}
+
+// File numbers start at 1 before DWARF 5, and at 0 since
+static const std::string *
+file_name(const dwarf_cu &cu, Dwarf_Unsigned fileno)
+{
+    Dwarf_Unsigned first = cu.line_version >= 5 ? 0 : 1;
+    if (fileno < first || fileno - first >= cu.files.size()) {
+        return nullptr;
+    }
+    return &cu.files[fileno - first];
+}
+
+
+struct func_info {
+    Dwarf_Off die_offset = 0;
+    // start of the function's range that holds the address
+    Dwarf_Addr low = 0;
+
+    // call site of the outermost inlined function that holds the address
+    bool has_call = false;
+    Dwarf_Unsigned call_file = 0;
+    Dwarf_Unsigned call_line = 0;
+};
+
+static Die
+first_child(Dwarf_Debug dbg, Dwarf_Die die)
+{
+    Error error(dbg);
+    Die child;
+    dwarf_child(die, child.out(), error);
+    return child;
+}
+
+static Die
+next_sibling(Dwarf_Debug dbg, Dwarf_Die die)
+{
+    Error error(dbg);
+    Die sibling;
+    dwarf_siblingof_b(dbg, die, TRUE, sibling.out(), error);
+    return sibling;
+}
+
+/*
+ * Finds the inlined functions in a function that hold addr, from the outermost
+ * in, also through lexical blocks, and keeps the call site of the outermost
+ * one that has one, which is where in the function the address is.
+ */
+static void
+search_inlined(Dwarf_Debug dbg, Die die, Dwarf_Addr addr, Dwarf_Addr cu_base, func_info &info)
+{
+    Error error(dbg);
+    while (die) {
+        Dwarf_Half tag = 0;
+        if (dwarf_tag(die, &tag, error) == DW_DLV_OK &&
+            (tag == DW_TAG_inlined_subroutine || tag == DW_TAG_lexical_block)) {
+            std::vector<dwarf_range> ranges;
+            Dwarf_Addr low;
+            bool has_ranges = record_die(dbg, die, cu_base, ranges);
+            if (ranges_contain(ranges, addr, &low)) {
+                if (tag == DW_TAG_inlined_subroutine && !info.has_call &&
+                    getudata(dbg, die, DW_AT_call_file, &info.call_file) &&
+                    getudata(dbg, die, DW_AT_call_line, &info.call_line)) {
+                    info.has_call = true;
+                }
+                search_inlined(dbg, first_child(dbg, die), addr, cu_base, info);
+                return;
+            }
+            if (!has_ranges && tag == DW_TAG_lexical_block) {
+                search_inlined(dbg, first_child(dbg, die), addr, cu_base, info);
+            }
+        }
+        die = next_sibling(dbg, die);
+    }
+}
+
+/*
+ * Finds the function that holds addr, searching all DIEs, as functions may be
+ * inside namespaces, classes, or other functions.
+ */
+static bool
+search_func(Dwarf_Debug dbg, Die die, Dwarf_Addr addr, Dwarf_Addr cu_base, func_info &info)
+{
+    Error error(dbg);
+    while (die) {
+        Dwarf_Half tag = 0;
+        if (dwarf_tag(die, &tag, error) == DW_DLV_OK && tag == DW_TAG_subprogram) {
+            std::vector<dwarf_range> ranges;
+            if (record_die(dbg, die, cu_base, ranges) &&
+                ranges_contain(ranges, addr, &info.low)) {
+                dwarf_dieoffset(die, &info.die_offset, error);
+                search_inlined(dbg, first_child(dbg, die), addr, cu_base, info);
+                return true;
+            }
+        }
+
+        if (search_func(dbg, first_child(dbg, die), addr, cu_base, info)) {
+            return true;
+        }
+
+        die = next_sibling(dbg, die);
+    }
+    return false;
+}
+
+static bool
+search_func_in_cu(Dwarf_Debug dbg, const dwarf_cu &cu, Dwarf_Addr addr, func_info &info)
+{
+    Error error(dbg);
+    Die cu_die;
+    if (dwarf_offdie_b(dbg, cu.die_offset, TRUE, cu_die.out(), error) != DW_DLV_OK) {
+        return false;
+    }
+    return search_func(dbg, first_child(dbg, cu_die), addr, cu.base, info);
+}
+
+
+static bool
+get_string(Dwarf_Debug dbg, Dwarf_Die die, Dwarf_Half attrnum, const char **str)
+{
+    Error error(dbg);
+    Attribute attr;
+    char *s = nullptr;
+    if (dwarf_attr(die, attrnum, attr.out(), error) != DW_DLV_OK ||
+        dwarf_formstring(attr, &s, error) != DW_DLV_OK) {
+        return false;
+    }
+    *str = s;
+    return true;
+}
+
+/*
+ * The name of a function, which may be on the DIE it's an instance of
+ * (DW_AT_abstract_origin), or on its declaration (DW_AT_specification), or on
+ * the declaration of the latter.  A C++ mangled linkage name (_Z...) is
+ * preferred anywhere along that chain, as it has the namespace and class, which
+ * mgwhelp demangles; other linkage names, such as i686's _WinMain@16, aren't.
+ */
+static std::string
+func_name(Dwarf_Debug dbg, Dwarf_Off die_offset)
+{
+    Error error(dbg);
+    std::string name;
+
+    Die die;
+    if (dwarf_offdie_b(dbg, die_offset, TRUE, die.out(), error) != DW_DLV_OK) {
+        return name;
+    }
+
+    for (int depth = 0; die && depth < 8; ++depth) {
+        const char *str = nullptr;
+        if ((get_string(dbg, die, DW_AT_linkage_name, &str) ||
+             get_string(dbg, die, DW_AT_MIPS_linkage_name, &str)) &&
+            strncmp(str, "_Z", 2) == 0) {
+            return str;
+        }
+        if (name.empty() && get_string(dbg, die, DW_AT_name, &str)) {
+            name = str;
+        }
+
+        Attribute ref;
+        Dwarf_Off ref_offset = 0;
+        if ((dwarf_attr(die, DW_AT_abstract_origin, ref.out(), error) != DW_DLV_OK &&
+             dwarf_attr(die, DW_AT_specification, ref.out(), error) != DW_DLV_OK) ||
+            dwarf_global_formref(ref, &ref_offset, error) != DW_DLV_OK ||
+            dwarf_offdie_b(dbg, ref_offset, TRUE, die.out(), error) != DW_DLV_OK) {
+            break;
+        }
+    }
+
+    return name;
+}
+
+
+bool
+dwarf_find_symbol(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_symbol_info *info)
+{
+    Dwarf_Debug dbg = dwarf->dbg;
+    return for_each_cu(dwarf, addr, [&](dwarf_cu &cu) {
+        func_info func;
+        if (!search_func_in_cu(dbg, cu, addr, func)) {
+            return false;
+        }
+        // Without a name, e.g., if GCC's LTO lost the DIE it would come from,
+        // the PE symbols name it.
+        info->functionname = func_name(dbg, func.die_offset);
+        info->offset_addr = addr - func.low;
+        return true;
+    }) && !info->functionname.empty();
+}
+
+bool
+dwarf_find_line(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_line_info *info)
+{
+    Dwarf_Debug dbg = dwarf->dbg;
+    return for_each_cu(dwarf, addr, [&](dwarf_cu &cu) {
+        load_lines(dbg, cu);
+        const dwarf_line_span *span = find_line_span(cu, addr);
+        if (!span) {
+            return false;
+        }
+
+        Dwarf_Unsigned fileno = span->file;
+        Dwarf_Unsigned lineno = span->line;
+        Dwarf_Addr low = span->low;
+
+        // Code inlined into a function is where the function calls it.  A
+        // function may have no DIE (e.g., Clang's -gline-tables-only emits
+        // none for those nothing was inlined into), but the line is still
+        // there.
+        func_info func;
+        if (search_func_in_cu(dbg, cu, addr, func)) {
+            low = func.low;
+            if (func.has_call) {
+                fileno = func.call_file;
+                lineno = func.call_line;
+            }
+        }
+
+        // Line 0 is code that no source line accounts for
+        const std::string *filename = file_name(cu, fileno);
+        if (!filename || !lineno) {
+            return false;
+        }
+
+        // File names in DWARF are in the ANSI code page
+        int len = MultiByteToWideChar(CP_ACP, 0, filename->c_str(), -1, nullptr, 0);
+        if (len <= 0) {
+            return false;
+        }
+        info->filename.resize(len);
+        MultiByteToWideChar(CP_ACP, 0, filename->c_str(), -1, &info->filename[0], len);
+        info->filename.resize(len - 1);
+        info->line = lineno;
+        info->offset_addr = addr - low;
+        return true;
+    });
 }
