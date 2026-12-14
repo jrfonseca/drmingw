@@ -125,26 +125,50 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
         string (JSON TEST_APP_EXE GET "${TEST_APPS_JSON}" apps ${TEST_APPS_INDEX} exe)
         string (JSON TEST_APP_SOURCE GET "${TEST_APPS_JSON}" apps ${TEST_APPS_INDEX} source)
 
-        set (TEST_NAME "apps/${TEST_APPS_BUILD}/${TEST_APP_NAME}")
-        add_test (
-            NAME ${TEST_NAME}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/apps/test.py
-                "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
-                $<TARGET_FILE:catchsegv>
-                "${TEST_APPS_DIR}/${TEST_APP_EXE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/apps/${TEST_APP_SOURCE}"
-        )
-        set_tests_properties (${TEST_NAME} PROPERTIES
-            SKIP_RETURN_CODE 125
-            LABELS apps
-        )
-        if (TEST_APP_NAME IN_LIST TEST_APPS_DISABLED)
-            set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
+        # A source with `// CASE: <name>` annotations is run once per case,
+        # as the test apps/<build>/<app>/<case>.
+        set (TEST_APP_SOURCE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/apps/${TEST_APP_SOURCE}")
+        file (STRINGS "${TEST_APP_SOURCE_PATH}" TEST_APP_CASES REGEX "^// CASE: ")
+        list (TRANSFORM TEST_APP_CASES REPLACE "^// CASE: +([^ ]+) *$" "\\1")
+        if (NOT TEST_APP_CASES)
+            # Not a case name, as those are single words
+            set (TEST_APP_CASES "<none>")
         endif ()
-        if (TEST_APPS_ARCH STREQUAL "aarch64" AND TEST_APP_NAME IN_LIST TEST_APPS_AARCH64_XFAIL)
-            set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
-        endif ()
+        set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TEST_APP_SOURCE_PATH}")
+
+        foreach (TEST_APP_CASE IN LISTS TEST_APP_CASES)
+            if (TEST_APP_CASE STREQUAL "<none>")
+                set (TEST_APP_ID "${TEST_APP_NAME}")
+                set (TEST_APP_CASE_ARGS)
+            else ()
+                set (TEST_APP_ID "${TEST_APP_NAME}/${TEST_APP_CASE}")
+                set (TEST_APP_CASE_ARGS "--case=${TEST_APP_CASE}")
+            endif ()
+            set (TEST_NAME "apps/${TEST_APPS_BUILD}/${TEST_APP_ID}")
+            add_test (
+                NAME ${TEST_NAME}
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/apps/test.py
+                    "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
+                    ${TEST_APP_CASE_ARGS}
+                    $<TARGET_FILE:catchsegv>
+                    "${TEST_APPS_DIR}/${TEST_APP_EXE}"
+                    "${TEST_APP_SOURCE_PATH}"
+            )
+            set_tests_properties (${TEST_NAME} PROPERTIES
+                SKIP_RETURN_CODE 125
+                LABELS apps
+            )
+            # The lists below name either an app, for all its cases, or one
+            # case of it, as <app>/<case>.
+            if (TEST_APP_NAME IN_LIST TEST_APPS_DISABLED OR TEST_APP_ID IN_LIST TEST_APPS_DISABLED)
+                set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
+            endif ()
+            if (TEST_APPS_ARCH STREQUAL "aarch64" AND
+                (TEST_APP_NAME IN_LIST TEST_APPS_AARCH64_XFAIL OR TEST_APP_ID IN_LIST TEST_APPS_AARCH64_XFAIL))
+                set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
+            endif ()
+        endforeach ()
     endforeach ()
 
     # The main project's tests which reach inside the debuggee, run with the

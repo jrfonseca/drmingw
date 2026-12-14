@@ -30,6 +30,10 @@
 """Run a test app through catchsegv, and check the result against the
 `// CHECK_...` annotations in the app's source.
 
+A `// CASE: <name>` annotation starts a case: the annotations after it, up to
+the next one, apply to that case only, while those before the first apply to
+every case.  With --case, the app runs with the case name as its argument.
+
 Exits with 0 on success, 1 on failure, and 125 if the app skipped itself.
 """
 
@@ -68,6 +72,104 @@ def checkString(needle, haystack):
     return needleRe.search(haystack) is not None
 
 
+def readAnnotations(testSrc, case):
+    """Return the (name, expression) annotations that apply to the case."""
+
+    annotationRe = re.compile(r'^// ([_0-9A-Z]+):\s+(.*)$')
+    annotations = []
+    cases = []
+    currentCase = None
+    for line in open(testSrc, 'rt', encoding='utf-8'):
+        mo = annotationRe.match(line.rstrip('\n'))
+        if not mo:
+            continue
+        name, expr = mo.group(1), mo.group(2)
+        if name == 'CASE':
+            expr = expr.strip()
+            if expr in cases:
+                raise ValueError('%s: duplicate case %s' % (testSrc, expr))
+            cases.append(expr)
+            currentCase = expr
+        elif currentCase is None or currentCase == case:
+            annotations.append((name, expr))
+
+    if case is None and cases:
+        raise ValueError('%s has cases, so needs --case' % testSrc)
+    if case is not None and case not in cases:
+        raise ValueError('%s has no case %s' % (testSrc, case))
+    return annotations
+
+
+def findMarker(fileName, marker):
+    """Return the line number of the line that contains `@<marker>`, after
+    a space, as in a `// @<marker>` comment."""
+
+    markerRe = re.compile(r'(?:^|\s)@' + re.escape(marker) + r'\b')
+    lineNos = []
+    for lineNo, line in enumerate(open(fileName, 'rt', encoding='utf-8'), 1):
+        if markerRe.search(line):
+            lineNos.append(lineNo)
+    if len(lineNos) != 1:
+        raise ValueError('%s: %u lines with @%s, rather than one' % (fileName, len(lineNos), marker))
+    return lineNos[0]
+
+
+# A stack frame, e.g.,
+#   00000001400014A0 0000000000000000 ...  app.exe!main+0x12  [/path/app.c:59]
+frameRe = re.compile(r'^(?:[0-9A-F]{8,16} )+ (\S+?)!(.*?)(?:  \[(.*):(\d+)\])?$')
+
+
+def readFrames(stderr):
+    """Return the frames of the first stack dump, as (module, symbol, file,
+    line) tuples."""
+
+    frames = []
+    inStack = False
+    for line in stderr.split('\n'):
+        if line.startswith('AddrPC '):
+            inStack = True
+        elif inStack:
+            if not line:
+                break
+            mo = frameRe.match(line)
+            if mo:
+                frames.append(mo.groups())
+    return frames
+
+
+def checkFrames(checkExprs, stderr, testExe, testSrc):
+    """Check the `// CHECK_FRAME: [<module>!]<function> <file>@<marker>`
+    annotations against the first stack dump's frames, from the top."""
+
+    frames = readFrames(stderr)
+    ok = True
+    for index, checkExpr in enumerate(checkExprs):
+        symbol, location = checkExpr.split()
+        if '!' in symbol:
+            module, function = symbol.split('!', 1)
+        else:
+            module, function = os.path.basename(testExe), symbol
+        fileName, marker = location.split('@', 1)
+        lineNo = findMarker(os.path.join(os.path.dirname(testSrc), fileName), marker)
+        expected = '%s!%s+0x...  [.../%s:%u]' % (module, function, fileName, lineNo)
+
+        if index >= len(frames):
+            writeStdout('# frame %u: expected %s, but there are only %u frames\n' % (index, expected, len(frames)))
+            ok = False
+            continue
+        frameModule, frameSymbol, frameFile, frameLine = frames[index]
+        frameOk = frameModule.lower() == module.lower() and \
+                  re.fullmatch(re.escape(function) + r'\+0x[0-9a-f]+', frameSymbol) is not None and \
+                  frameFile is not None and \
+                  re.split(r'[/\\]', frameFile)[-1] == fileName and \
+                  int(frameLine) == lineNo
+        if not frameOk:
+            actual = '%s!%s  [%s:%s]' % (frameModule, frameSymbol, frameFile, frameLine)
+            writeStdout('# frame %u: expected %s, got %s\n' % (index, expected, actual))
+            ok = False
+    return ok
+
+
 def haveAnsiEscapes():
     if sys.platform != 'win32':
         return True
@@ -102,7 +204,7 @@ else:
     GREEN = ''
 
 
-def test(catchsegvExe, testExe, testSrc):
+def test(catchsegvExe, testExe, testSrc, case):
     if sys.platform == 'win32':
         if not sys.stdout.isatty():
             sys.stdout.reconfigure(encoding='utf-8')
@@ -111,13 +213,13 @@ def test(catchsegvExe, testExe, testSrc):
 
     result = True
 
+    annotations = readAnnotations(testSrc, case)
+
     # Extra catchsegv options, from a `// CATCHSEGV_OPTIONS: ...` annotation
     catchsegvOptions = []
-    optionsRe = re.compile(r'^// CATCHSEGV_OPTIONS:\s+(.*)$')
-    for line in open(testSrc, 'rt', encoding='utf-8'):
-        mo = optionsRe.match(line.rstrip('\n'))
-        if mo:
-            catchsegvOptions += shlex.split(mo.group(1))
+    for name, expr in annotations:
+        if name == 'CATCHSEGV_OPTIONS':
+            catchsegvOptions += shlex.split(expr)
 
     cmd = [
         catchsegvExe,
@@ -126,6 +228,8 @@ def test(catchsegvExe, testExe, testSrc):
         '--',
         testExe
     ]
+    if case is not None:
+        cmd.append(case)
 
     emulator = [arg for arg in options.emulator.split(';') if arg]
     cmd = emulator + cmd
@@ -181,47 +285,54 @@ def test(catchsegvExe, testExe, testSrc):
         writeStdout('%sok - %s # skip%s\n' % (GREEN, testExe, NORMAL))
         result = None
     else:
-        # Search the source file for '// CHECK_...' annotations and process
-        # them.
+        testName = testExe if case is None else '%s %s' % (testExe, case)
+        ok_or_not = [RED + 'not ok', GREEN + 'ok']
 
-        checkCommentRe = re.compile(r'^// CHECK_([_0-9A-Z]+):\s+(.*)$')
-        for line in open(testSrc, 'rt', encoding='utf-8'):
-            line = line.rstrip('\n')
-            mo = checkCommentRe.match(line)
-            if mo:
-                checkName = mo.group(1)
-                checkExpr = mo.group(2)
-                if checkName == 'EXIT_CODE':
-                    inverse = False
-                    if checkExpr.startswith('!'):
-                        inverse = True
-                        checkExpr = checkExpr[1:]
-                    checkExitCodes = []
-                    for codeExpr in checkExpr.split('|'):
-                        if codeExpr.startswith('0x'):
-                            checkExitCode = int(codeExpr, 16)
-                        else:
-                            checkExitCode = int(codeExpr)
-                        if sys.platform != 'win32':
-                            checkExitCode = checkExitCode % 256
-                        checkExitCodes.append(checkExitCode)
-                    ok = exitCode in checkExitCodes
-                    if inverse:
-                        ok = not ok
-                    if not ok:
-                        writeStdout('# exit code was 0x%08x\n' % exitCode)
-                elif checkName == 'STDOUT':
-                    ok = checkString(checkExpr, stdout)
-                elif checkName == 'STDERR':
-                    ok = checkString(checkExpr, stderr)
-                else:
-                    assert False
-
-                ok_or_not = [RED + 'not ok', GREEN + 'ok']
-                checkExpr = mo.group(2)
-                writeStdout('%s - %s %s %s%s\n' % (ok_or_not[int(bool(ok))], testExe, 'CHECK_' + checkName, checkExpr, NORMAL))
+        frameExprs = []
+        for checkName, checkExpr in annotations:
+            if not checkName.startswith('CHECK_'):
+                continue
+            checkName = checkName[len('CHECK_'):]
+            if checkName == 'EXIT_CODE':
+                inverse = False
+                codesExpr = checkExpr
+                if codesExpr.startswith('!'):
+                    inverse = True
+                    codesExpr = codesExpr[1:]
+                checkExitCodes = []
+                for codeExpr in codesExpr.split('|'):
+                    if codeExpr.startswith('0x'):
+                        checkExitCode = int(codeExpr, 16)
+                    else:
+                        checkExitCode = int(codeExpr)
+                    if sys.platform != 'win32':
+                        checkExitCode = checkExitCode % 256
+                    checkExitCodes.append(checkExitCode)
+                ok = exitCode in checkExitCodes
+                if inverse:
+                    ok = not ok
                 if not ok:
-                    result = False
+                    writeStdout('# exit code was 0x%08x\n' % exitCode)
+            elif checkName == 'STDOUT':
+                ok = checkString(checkExpr, stdout)
+            elif checkName == 'STDERR':
+                ok = checkString(checkExpr, stderr)
+            elif checkName == 'FRAME':
+                # Checked together below, as their order matters
+                frameExprs.append(checkExpr)
+                continue
+            else:
+                assert False, checkName
+
+            writeStdout('%s - %s CHECK_%s %s%s\n' % (ok_or_not[int(bool(ok))], testName, checkName, checkExpr, NORMAL))
+            if not ok:
+                result = False
+
+        if frameExprs:
+            ok = checkFrames(frameExprs, stderr, testExe, testSrc)
+            writeStdout('%s - %s CHECK_FRAME %s%s\n' % (ok_or_not[int(bool(ok))], testName, '; '.join(frameExprs), NORMAL))
+            if not ok:
+                result = False
 
     if not result and not options.verbose:
         sys.stdout.write(stderr)
@@ -237,6 +348,8 @@ def main():
         help='semicolon-separated command to run Windows executables with (e.g., wine)')
     parser.add_argument('-v', '--verbose', action='store_true',
         help='always show the output')
+    parser.add_argument('--case', default=None,
+        help='the `// CASE:` of the source to run')
     parser.add_argument('catchsegv', help='path to catchsegv.exe')
     parser.add_argument('app', help='path to the test app executable')
     parser.add_argument('source', help='path to the test app source')
@@ -261,7 +374,10 @@ def main():
               |  SEM_NOOPENFILEERRORBOX
         ctypes.windll.kernel32.SetErrorMode(uMode)
 
-    result = test(options.catchsegv, options.app, options.source)
+    try:
+        result = test(options.catchsegv, options.app, options.source, options.case)
+    except ValueError as e:
+        parser.error(str(e))
     if result is None:
         sys.exit(EXIT_SKIP)
     sys.exit(0 if result else 1)
