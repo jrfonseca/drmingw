@@ -38,6 +38,12 @@
 #else
 #define __ud2()  asm volatile ("ud2")
 #endif
+#elif defined(_M_ARM64)
+// MSVC has neither inline assembly nor a UDF intrinsic for ARM64, so call
+// `udf #0xdead` placed in the code
+#pragma section(".text$udf", read, execute)
+__declspec(allocate(".text$udf")) static const unsigned udf[] = { 0x0000dead };
+#define __ud2()  ((void (*)(void))udf)()
 #endif
 
 int
@@ -48,5 +54,5 @@ main(int argc, char *argv[])
     return 0;
 }
 
-// CHECK_STDERR: /  ud2\.exe\!main\+0x[0-9a-f]+  \[.*\bud2\.c:46\]/
+// CHECK_STDERR: /  ud2\.exe\!main\+0x[0-9a-f]+  \[.*\bud2\.c:52\]/
 // CHECK_EXIT_CODE: 0xC000001D
