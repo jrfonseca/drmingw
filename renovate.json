@@ -23,13 +23,6 @@
         "thirdparty/libdwarf"
       ],
       "versioning": "regex:^libdwarf-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
-    },
-    {
-      "description": "dwarfstack tracks the maintainer's fork branch, not releases",
-      "matchDepNames": [
-        "thirdparty/dwarfstack"
-      ],
-      "enabled": false
     }
   ],
   "cloneSubmodules": false,

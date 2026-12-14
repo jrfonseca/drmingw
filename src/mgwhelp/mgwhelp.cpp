@@ -24,10 +24,11 @@
 #include <stdio.h>
 #include <malloc.h>
 
+#include <new>
+
 #include <windows.h>
 #include <psapi.h>
 
-#include "dwarfstack.h"
 #include "outdbg.h"
 
 #include "mgwhelp.h"
@@ -328,7 +329,7 @@ mgwhelp_module_create(struct mgwhelp_process *process, HANDLE hFile, PCWSTR Imag
     DWORD dwFileSizeLo;
     Dwarf_Error error;
 
-    module = (struct mgwhelp_module *)calloc(1, sizeof *module);
+    module = new (std::nothrow) mgwhelp_module();
     if (!module) {
         goto no_module;
     }
@@ -384,10 +385,7 @@ mgwhelp_module_create(struct mgwhelp_process *process, HANDLE hFile, PCWSTR Imag
     module->image_base_vma = PEGetImageBase(module->lpFileBase);
 
     error = 0;
-    if (mgwhelp_dwarf_pe_init(hFile, module->LoadedImageName, 0, 0, &module->dwarf.dbg, &error) ==
-        DW_DLV_OK) {
-        dwstReadCUs(module->dwarf.dbg, &module->dwarf.cuArr, &module->dwarf.cuQty);
-    }
+    mgwhelp_dwarf_pe_init(hFile, module->LoadedImageName, 0, 0, &module->dwarf.dbg, &error);
 
     if (bOwnFile) {
         CloseHandle(hFile);
@@ -405,7 +403,7 @@ no_file_mapping:
         CloseHandle(hFile);
     }
 no_module_name:
-    free(module);
+    delete module;
 no_module:
     return NULL;
 }
@@ -416,12 +414,11 @@ mgwhelp_module_destroy(struct mgwhelp_module *module)
 {
     if (module->dwarf.dbg) {
         Dwarf_Error error = 0;
-        dwstFreeCUs(module->dwarf.dbg, module->dwarf.cuArr, module->dwarf.cuQty);
         dwarf_pe_finish(module->dwarf.dbg, &error);
     }
 
     UnmapViewOfFile(module->lpFileBase);
-    free(module);
+    delete module;
 }
 
 
@@ -768,9 +765,7 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
 
     if (module && module->dwarf.dbg) {
         struct dwarf_symbol_info info = {};
-        if (dwarf_find_symbol(module->dwarf.dbg, module->dwarf.cuArr, module->dwarf.cuQty,
-                              module->image_base_vma, module->LoadedImageName, module->Base,
-                              Address, &info)) {
+        if (dwarf_find_symbol(&module->dwarf, Offset, &info)) {
             const char *name = info.functionname.c_str();
             if (dwOptions & SYMOPT_UNDNAME) {
                 char *output_buffer = demangle(name, UNDNAME_NAME_ONLY);
@@ -860,9 +855,7 @@ MgwSymGetLineFromAddrW64(HANDLE hProcess,
 
     if (module && module->dwarf.dbg) {
         struct dwarf_line_info info = {};
-        if (dwarf_find_line(module->dwarf.dbg, module->dwarf.cuArr, module->dwarf.cuQty,
-                            module->image_base_vma, module->LoadedImageName, module->Base, dwAddr,
-                            &info)) {
+        if (dwarf_find_line(&module->dwarf, Offset, &info)) {
             static wchar_t buf[1024];
             Line->FileName = buf;
             wcsncpy(buf, info.filename.c_str(), _countof(buf));
