@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # The variables are used by ci/build-clang.sh, which sources this file.
 # shellcheck disable=SC2034
+# Keep in step with $LLVM_MINGW_ARM64_URL in ci/dependencies.ps1
 llvm_release=20261202
 case $(uname -m) in
 aarch64|arm64)
