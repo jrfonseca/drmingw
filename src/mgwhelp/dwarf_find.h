@@ -61,6 +61,7 @@ struct dwarf_line_span {
 struct dwarf_cu {
     Dwarf_Off die_offset = 0;
     Dwarf_Addr base = 0;
+    bool has_ranges = false;
     std::vector<dwarf_range> ranges;
 
     bool lines_loaded = false;

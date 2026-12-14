@@ -260,7 +260,7 @@ record_rnglist(Dwarf_Debug dbg,
 /*
  * The address ranges of a compilation unit, function, inlined function or
  * lexical block, from DW_AT_low_pc/DW_AT_high_pc, or else DW_AT_ranges.
- * Returns false if it has neither.
+ * Returns false if it has neither, or they can't be read.
  */
 static bool
 record_die(Dwarf_Debug dbg, Dwarf_Die die, Dwarf_Addr cu_base, std::vector<dwarf_range> &ranges)
@@ -304,11 +304,11 @@ record_die(Dwarf_Debug dbg, Dwarf_Die die, Dwarf_Addr cu_base, std::vector<dwarf
     }
 
     if (version <= 4) {
-        record_range(dbg, die, attrvalue, cu_base, ranges);
+        res = record_range(dbg, die, attrvalue, cu_base, ranges);
     } else {
-        record_rnglist(dbg, attr, form, attrvalue, ranges);
+        res = record_rnglist(dbg, attr, form, attrvalue, ranges);
     }
-    return true;
+    return res == DW_DLV_OK;
 }
 
 static bool
@@ -368,14 +368,15 @@ create_aranges(dwarf_module *dwarf)
         if (dwarf_lowpc(cu_die, &lowpc, error) == DW_DLV_OK) {
             cu.base = lowpc;
         }
-        record_die(dbg, cu_die, cu.base, cu.ranges);
+        cu.has_ranges = record_die(dbg, cu_die, cu.base, cu.ranges);
         dwarf->cus.push_back(std::move(cu));
     }
 }
 
 /*
  * Calls func on the compilation units that may hold addr: first those whose
- * ranges do, then those with no ranges at all, until it returns true.
+ * ranges do, then those without address attributes, until it returns true.
+ * Units whose ranges were all discarded hold no code.
  */
 template <typename Func>
 static bool
@@ -390,7 +391,7 @@ for_each_cu(dwarf_module *dwarf, Dwarf_Addr addr, Func func)
         }
     }
     for (dwarf_cu &cu : dwarf->cus) {
-        if (cu.ranges.empty() && func(cu)) {
+        if (!cu.has_ranges && func(cu)) {
             return true;
         }
     }
