@@ -544,7 +544,6 @@ if (CMAKE_CROSSCOMPILING_EMULATOR)
             PATHS
                 /usr/lib/${CMAKE_HOST_SYSTEM_PROCESSOR}-linux-gnu/wine
                 /usr/lib/x86_64-linux-gnu/wine
-                /usr/lib/aarch64-linux-gnu/wine
                 /usr/lib/i386-linux-gnu/wine
                 /usr/lib/wine
             NO_DEFAULT_PATH

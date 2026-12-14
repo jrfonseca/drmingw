@@ -44,7 +44,7 @@ ci/build-clang.sh                    # x86_64 debugger
 TARGETS="x86_64-w64-mingw32-clang i686-w64-mingw32-clang aarch64-w64-mingw32-clang" ci/build-clang.sh
 ```
 
-The aarch64 debugger is tested only on aarch64 hosts: with a native arm64 Wine on Linux, and natively on Windows on Arm (`ci\build.ps1`, below). On other hosts the scripts build it but don't run its tests. With `COVERAGE=1` there is no aarch64 target at all.
+The aarch64 debugger is tested only natively on Windows on Arm (`ci\build.ps1`, below); `ci/build-clang.sh` builds it but doesn't run its tests. With `COVERAGE=1` there is no aarch64 target at all.
 
 **Native Windows** (`ci\build.ps1`, needs PowerShell; downloads pinned, checksummed toolchains into `downloads\`):
 
@@ -142,9 +142,9 @@ cmake build/mingw64 "-DTEST_APPS=$PWD/build/apps/gcc-13-x86_64-linux;$PWD/build/
 - `// CHECK_FRAME: [<module>!]<function> <file>@<marker>`: the first stack dump's frames, in order from the top, must have that function, at the line of `<file>` (relative to the source) that has a `// @<marker>` comment. Prefer it to `CHECK_STDERR` regexes for frames.
 - `// CASE: <name>`: the annotations after it, up to the next `CASE`, apply only to that case; those before the first apply to every case. Each case is a test of its own, `apps/<build>/<app>/<case>`, which runs the app with the case name as its argument (`test.py --case=<name>`).
 
-Known failures are marked `WILL_FAIL` in `tests/apps.cmake`, by app or by `<app>/<case>`: on aarch64 (`TEST_APPS_AARCH64_XFAIL`), with GCC (`TEST_APPS_GCC_XFAIL`), and with GCC for i686 on Windows (`TEST_APPS_GCC_X86_WINDOWS_XFAIL`). Each test has a 300 s timeout.
+Known failures are marked `WILL_FAIL` in `tests/apps.cmake`, by app or by `<app>/<case>`: with GCC (`TEST_APPS_GCC_XFAIL`), and with GCC for i686 on Windows (`TEST_APPS_GCC_X86_WINDOWS_XFAIL`). Each test has a 300 s timeout.
 
-The `dwarf*` apps build the same sources (`tests/apps/dwarf*.{c,cpp,h}`) with different DWARF: versions 3 to 5, `-O2`, line tables only, LTO, `--gc-sections`, and with GCC also `-g3` and `-gdwarf64`. Two more are built for where they load: `dwarf_relocated`, which the loader must relocate even under Wine, and `dwarf_fixed`, built without ASLR, which loads at its preferred base even on Windows (not built for aarch64). Each case crashes in one kind of code (other compilation units, inline functions, cold paths, clones, macros, C++ names) and checks the frames. To cover another kind of code, add a case; to cover another kind of DWARF, add an `add_dwarf_app` in `tests/apps/CMakeLists.txt`. mgwhelp doesn't fall back to DbgHelp for modules with DWARF, so Wine's DbgHelp, which reads DWARF too, can't hide its failures.
+The `dwarf*` apps build the same sources (`tests/apps/dwarf*.{c,cpp,h}`) with different DWARF: versions 3 to 5, `-O2`, line tables only, LTO, `--gc-sections`, and with GCC also `-g3` and `-gdwarf64`. Two more are built for where they load: `dwarf_relocated`, which the loader must relocate even under Wine, and `dwarf_fixed`, built without ASLR, which loads at its preferred base even on Windows (neither is built for aarch64). Each case crashes in one kind of code (other compilation units, inline functions, cold paths, clones, macros, C++ names) and checks the frames. To cover another kind of code, add a case; to cover another kind of DWARF, add an `add_dwarf_app` in `tests/apps/CMakeLists.txt`. mgwhelp doesn't fall back to DbgHelp for modules with DWARF, so Wine's DbgHelp, which reads DWARF too, can't hide its failures.
 
 ### Checks that don't run tests
 
@@ -165,7 +165,7 @@ Workflows:
 
 - **Triggers:** every push (any branch), every pull request, and a monthly schedule.
 - **Concurrency:** grouped by workflow and ref, with `cancel-in-progress: true`. Tags each get their own group, so a later push can't cancel a release.
-- **Jobs:** `checks` runs `pre-commit run --all-files` without the style hooks (see Code style). `apps-native` (Windows x64 and Windows 11 Arm) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-native-arm64` (Windows 11 Arm, llvm-mingw), `build-cross-gcc`, `build-cross-clang`, and `build-arm64-native` (Ubuntu arm64, Debian testing container, Wine 11) download every app build and test the debugger against all of them.
+- **Jobs:** `checks` runs `pre-commit run --all-files` without the style hooks (see Code style). `apps-native` (Windows x64 and Windows 11 Arm) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-native-arm64` (Windows 11 Arm, llvm-mingw), `build-cross-gcc` and `build-cross-clang` download every app build and test the debugger against all of them.
 - **Coverage:** only `build-native (mingw64)` uploads to Codecov (`codecov.yml`, status checks informational only). gcovr's shared options (branch exclusions, `downloads/`) are in `gcovr.cfg`, which gcovr reads when run from the repository root, as `ci/common.sh` and `ci/build.ps1` do.
 - **Release:** a tag push (`refs/tags/*`) makes a Release build, waits for `checks` and every build job, then runs the release job. That job checks the tag against `VERSION` in `CMakeLists.txt` and publishes the GitHub release. Its notes are the commits since the previous tag (`ci/release-notes.sh`), followed by GitHub's list of merged pull requests. Nothing else is needed.
 
@@ -188,7 +188,7 @@ To cut a release:
 - **Formatting is not enforced.** `src/.clang-format` (LLVM-based, 100 columns, braces on their own line only after function definitions, `SortIncludes: false`, right-aligned pointers) is there for editors. Format only the lines you change (`git clang-format`), and never reformat whole files or `src/`: much of it doesn't match the config.
 - **pre-commit:** `.pre-commit-config.yaml` has style hooks (whitespace/EOF fixers, codespell with exceptions in `.codespell-ignore.txt`) and code hooks (`check-yaml`, `check-merge-conflict`, shellcheck at warning level, actionlint with `.github/actionlint.yaml`). Run `pipx run pre-commit run --all-files` locally, which fixes the style ones. CI's `checks` job skips the style hooks (`SKIP` in `build.yml`), so it only fails on code errors. `thirdparty/` is excluded.
 - **Warnings:** `-Wall -Wextra`, minus `unused-parameter`, `missing-field-initializers` and `cast-function-type` (top-level `CMakeLists.txt`; not applied to `thirdparty/`). `ENABLE_WERROR` makes them errors; it defaults to on when `CI` is set, except for Release builds. Fix new warnings rather than silencing them.
-- **Static analysis:** clang-tidy, from the pinned llvm-mingw, with the bug-finding checks in `.clang-tidy` (the Clang Static Analyzer and most of `bugprone-*`; findings are errors). `ci/build-clang.sh` runs `ci/run-clang-tidy.sh` on every build, so the `build-cross-clang` and `build-arm64-native` jobs check x86_64, i686 and aarch64. It takes seconds. Fix findings, or drop a check from `.clang-tidy` if it only flags style or Win32 idioms; don't add NOLINT comments for those.
+- **Static analysis:** clang-tidy, from the pinned llvm-mingw, with the bug-finding checks in `.clang-tidy` (the Clang Static Analyzer and most of `bugprone-*`; findings are errors). `ci/build-clang.sh` runs `ci/run-clang-tidy.sh` on every build, so the `build-cross-clang` job checks x86_64, i686 and aarch64. It takes seconds. Fix findings, or drop a check from `.clang-tidy` if it only flags style or Win32 idioms; don't add NOLINT comments for those.
 - **Indentation:** 4 spaces for C, C++, Python and CMake; tabs in `.def` files. `.editorconfig` is the source of truth.
 
 ## Working in this repo

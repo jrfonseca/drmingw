@@ -335,11 +335,12 @@ if (MINGW)
     # The loader must relocate an executable whose preferred base is where
     # KUSER_SHARED_DATA always is, even under Wine, which otherwise loads
     # executables at their preferred base.  Windows relocates all others, as
-    # they're built for ASLR, but not those built without it (except on arm64,
-    # which requires ASLR).  dwarf.c checks which of these it got.
-    add_dwarf_app (_relocated -Wl,--image-base,0x7ffe0000
-        -DDWARF_IMAGE_BASE=0x7ffe0000 -DDWARF_RELOCATED=1)
+    # they're built for ASLR, but not those built without it.  dwarf.c checks
+    # which of these it got.  Neither is built for arm64: Windows doesn't load
+    # arm64 images based below 4 GB, and relocates all of them anyway.
     if (NOT TARGET_ARCH STREQUAL "aarch64")
+        add_dwarf_app (_relocated -Wl,--image-base,0x7ffe0000
+            -DDWARF_IMAGE_BASE=0x7ffe0000 -DDWARF_RELOCATED=1)
         add_dwarf_app (_fixed -Wl,--disable-dynamicbase -Wl,--image-base,0x10000000
             -DDWARF_IMAGE_BASE=0x10000000 -DDWARF_RELOCATED=0)
     endif ()
