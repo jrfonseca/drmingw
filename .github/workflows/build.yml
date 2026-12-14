@@ -43,10 +43,13 @@ jobs:
   # downloads, so that apps built on one OS or by one toolchain are tested on
   # the others too.
   apps-native:
-    runs-on: windows-2025-vs2026
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        target: [mingw64, mingw32]
+        include:
+        - { os: windows-2025-vs2026, target: mingw64 }
+        - { os: windows-2025-vs2026, target: mingw32 }
+        - { os: windows-11-arm, target: aarch64-w64-mingw32-clang }
     steps:
     - uses: actions/checkout@v7
       with:
@@ -59,8 +62,9 @@ jobs:
         path: |
           downloads/*.7z
           downloads/*.zip
-        key: ${{ runner.os }}-${{ hashFiles('ci/dependencies.ps1') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/dependencies.ps1') }}
     - name: Build
+      shell: pwsh
       run: .\ci\build.ps1 -target ${{ matrix.target }} -stage apps
     - uses: actions/upload-artifact@v7
       with:
@@ -91,7 +95,7 @@ jobs:
         path: |
           downloads/*.7z
           downloads/*.zip
-        key: ${{ runner.os }}-${{ hashFiles('ci/dependencies.ps1') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/dependencies.ps1') }}
     - run: Get-Host | Select-Object Version
     - run: python -m pip install gcovr
     # Every app build, wherever it was built, to test across toolchains,
@@ -125,6 +129,40 @@ jobs:
         name: drmingw-${{ matrix.target }}
         path: build/mingw??/drmingw-*.7z
         if-no-files-found: error
+
+  # The aarch64 debugger, built with llvm-mingw and tested natively on GitHub's
+  # Windows on Arm runners, against the aarch64 app builds (MSVC ones too.)
+  build-native-arm64:
+    needs: [apps-native, apps-cross-gcc, apps-cross-clang]
+    runs-on: windows-11-arm
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        fetch-depth: 1
+        submodules: recursive
+    - name: Cache Downloads
+      id: cache-downloads
+      uses: actions/cache@v6
+      with:
+        path: |
+          downloads/*.7z
+          downloads/*.zip
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/dependencies.ps1') }}
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: apps-*
+        merge-multiple: true
+        path: build/apps
+    - name: Build
+      run: .\ci\build.ps1 -target aarch64-w64-mingw32-clang -stage main
+    - name: Upload test logs
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: arm64-windows-testing-logs
+        path: build/aarch64-w64-mingw32-clang/Testing/Temporary/
+        if-no-files-found: ignore
 
   apps-cross-gcc:
     runs-on: ubuntu-26.04
@@ -284,7 +322,7 @@ jobs:
     # https://github.community/t/trigger-job-on-tag-push-only/18076/2
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     # Every build, so that no release is made while any fails
-    needs: [checks, build-native, build-cross-gcc, build-cross-clang, build-arm64-native]
+    needs: [checks, build-native, build-native-arm64, build-cross-gcc, build-cross-clang, build-arm64-native]
     permissions:
       contents: write
     runs-on: windows-2022

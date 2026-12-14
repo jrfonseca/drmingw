@@ -44,13 +44,15 @@ ci/build-clang.sh                    # x86_64 debugger
 TARGETS="x86_64-w64-mingw32-clang i686-w64-mingw32-clang aarch64-w64-mingw32-clang" ci/build-clang.sh
 ```
 
-The aarch64 debugger is tested only on aarch64 hosts, with a native arm64 Wine. On other hosts the scripts build it but don't run its tests. With `COVERAGE=1` there is no aarch64 target at all.
+The aarch64 debugger is tested only on aarch64 hosts: with a native arm64 Wine on Linux, and natively on Windows on Arm (`ci\build.ps1`, below). On other hosts the scripts build it but don't run its tests. With `COVERAGE=1` there is no aarch64 target at all.
 
 **Native Windows** (`ci\build.ps1`, needs PowerShell; downloads pinned, checksummed toolchains into `downloads\`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ci\build.ps1 -target mingw64
 ```
+
+`-target` is `mingw64` or `mingw32` (niXman's MinGW GCC; the apps are built with GCC and MSVC for x86 and x86_64), or, on Windows on Arm hosts, `aarch64-w64-mingw32-clang` (llvm-mingw, of the same release as `ci/build-clang.sh`; the apps are built with llvm-mingw and MSVC for ARM64, and there is no coverage). `-stage` is like `CI_STAGE` below.
 
 **Manual CMake** (single architecture):
 
@@ -163,7 +165,7 @@ Workflows:
 
 - **Triggers:** every push (any branch), every pull request, and a monthly schedule.
 - **Concurrency:** grouped by workflow and ref, with `cancel-in-progress: true`. Tags each get their own group, so a later push can't cancel a release.
-- **Jobs:** `checks` runs `pre-commit run --all-files` without the style hooks (see Code style). `apps-native` (Windows) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-cross-gcc`, `build-cross-clang`, and `build-arm64-native` (Ubuntu arm64, Debian testing container, Wine 11) download every app build and test the debugger against all of them.
+- **Jobs:** `checks` runs `pre-commit run --all-files` without the style hooks (see Code style). `apps-native` (Windows x64 and Windows 11 Arm) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-native-arm64` (Windows 11 Arm, llvm-mingw), `build-cross-gcc`, `build-cross-clang`, and `build-arm64-native` (Ubuntu arm64, Debian testing container, Wine 11) download every app build and test the debugger against all of them.
 - **Coverage:** only `build-native (mingw64)` uploads to Codecov (`codecov.yml`, status checks informational only). gcovr's shared options (branch exclusions, `downloads/`) are in `gcovr.cfg`, which gcovr reads when run from the repository root, as `ci/common.sh` and `ci/build.ps1` do.
 - **Release:** a tag push (`refs/tags/*`) makes a Release build, waits for `checks` and every build job, then runs the release job. That job checks the tag against `VERSION` in `CMakeLists.txt` and publishes the GitHub release. Its notes are the commits since the previous tag (`ci/release-notes.sh`), followed by GitHub's list of merged pull requests. Nothing else is needed.
 
