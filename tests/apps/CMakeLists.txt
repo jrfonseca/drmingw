@@ -262,16 +262,21 @@ if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_compile_options (inline_ranges PRIVATE -O2 -gdwarf-4 -freorder-blocks-and-partition)
 endif ()
 
-# Two copies of a DLL with the same preferred base, which must match
-# DLL_RELOCATED_DLL_BASE in dll_relocated.c, so that the second gets
-# relocated
+# Two copies of a DLL with the same preferred base, so that the second gets
+# relocated.  ARM64 images can't have bases below 4 GB.
+if (CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set (DLL_RELOCATED_DLL_BASE 0x180000000)
+else ()
+    set (DLL_RELOCATED_DLL_BASE 0x10000000)
+endif ()
 add_library (dll_relocated_dll SHARED dll_relocated_dll.c)
 set_target_properties (dll_relocated_dll PROPERTIES PREFIX "")
 if (MSVC)
-    target_link_options (dll_relocated_dll PRIVATE /BASE:0x10000000)
+    target_link_options (dll_relocated_dll PRIVATE /BASE:${DLL_RELOCATED_DLL_BASE})
 else ()
-    target_link_options (dll_relocated_dll PRIVATE -Wl,--image-base,0x10000000)
+    target_link_options (dll_relocated_dll PRIVATE -Wl,--image-base,${DLL_RELOCATED_DLL_BASE})
 endif ()
+target_compile_definitions (dll_relocated PRIVATE DLL_RELOCATED_DLL_BASE=${DLL_RELOCATED_DLL_BASE})
 add_custom_command (TARGET dll_relocated_dll POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:dll_relocated_dll> ${CMAKE_BINARY_DIR}/dll_relocated_dll2.dll
     VERBATIM

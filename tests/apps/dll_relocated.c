@@ -38,9 +38,6 @@
 #include "macros.h"
 
 
-#define DLL_RELOCATED_DLL_BASE 0x10000000
-
-
 typedef void (*DLL_CRASH)(int which);
 
 
