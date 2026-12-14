@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <new>
 #include <utility>
 
 #include "dwarf.h"
@@ -330,13 +331,8 @@ ranges_contain(const std::vector<dwarf_range> &ranges, Dwarf_Addr addr, Dwarf_Ad
  * span other units' code, is needed.
  */
 static void
-create_aranges(dwarf_module *dwarf)
+read_cus(dwarf_module *dwarf)
 {
-    if (dwarf->cus_loaded) {
-        return;
-    }
-    dwarf->cus_loaded = true;
-
     Dwarf_Debug dbg = dwarf->dbg;
     Error error(dbg);
 
@@ -374,6 +370,21 @@ create_aranges(dwarf_module *dwarf)
 }
 
 /*
+ * Loading is marked done only once it is, so that running out of memory midway
+ * (std::bad_alloc) leaves it to be done again.  libdwarf frees what it was
+ * left with when the module is closed.
+ */
+static void
+create_aranges(dwarf_module *dwarf)
+{
+    if (!dwarf->cus_loaded) {
+        dwarf->cus.clear();
+        read_cus(dwarf);
+        dwarf->cus_loaded = true;
+    }
+}
+
+/*
  * Calls func on the compilation units that may hold addr: first those whose
  * ranges do, then those without address attributes, until it returns true.
  * Units whose ranges were all discarded hold no code.
@@ -406,13 +417,8 @@ for_each_cu(dwarf_module *dwarf, Dwarf_Addr addr, Func func)
  * are sorted.  Sequences at address 0 are of code the linker discarded.
  */
 static void
-load_lines(Dwarf_Debug dbg, dwarf_cu &cu)
+read_lines(Dwarf_Debug dbg, dwarf_cu &cu)
 {
-    if (cu.lines_loaded) {
-        return;
-    }
-    cu.lines_loaded = true;
-
     Error error(dbg);
 
     Die cu_die;
@@ -480,6 +486,17 @@ load_lines(Dwarf_Debug dbg, dwarf_cu &cu)
             dwarf_dealloc(dbg, srcfiles[i], DW_DLA_STRING);
         }
         dwarf_dealloc(dbg, (void *)srcfiles, DW_DLA_LIST);
+    }
+}
+
+static void
+load_lines(Dwarf_Debug dbg, dwarf_cu &cu)
+{
+    if (!cu.lines_loaded) {
+        cu.lines.clear();
+        cu.files.clear();
+        read_lines(dbg, cu);
+        cu.lines_loaded = true;
     }
 }
 
@@ -668,8 +685,8 @@ func_name(Dwarf_Debug dbg, Dwarf_Off die_offset)
 }
 
 
-bool
-dwarf_find_symbol(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_symbol_info *info)
+static bool
+find_symbol(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_symbol_info *info)
 {
     Dwarf_Debug dbg = dwarf->dbg;
     return for_each_cu(dwarf, addr, [&](dwarf_cu &cu) {
@@ -685,8 +702,8 @@ dwarf_find_symbol(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_symbol_info
     }) && !info->functionname.empty();
 }
 
-bool
-dwarf_find_line(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_line_info *info)
+static bool
+find_line(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_line_info *info)
 {
     Dwarf_Debug dbg = dwarf->dbg;
     return for_each_cu(dwarf, addr, [&](dwarf_cu &cu) {
@@ -731,4 +748,30 @@ dwarf_find_line(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_line_info *in
         info->offset_addr = addr - low;
         return true;
     });
+}
+
+
+/*
+ * The process may be out of memory, as when exchndl reports the crash it caused,
+ * and nothing must be thrown back through the DbgHelp API.
+ */
+
+bool
+dwarf_find_symbol(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_symbol_info *info)
+{
+    try {
+        return find_symbol(dwarf, addr, info);
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
+}
+
+bool
+dwarf_find_line(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_line_info *info)
+{
+    try {
+        return find_line(dwarf, addr, info);
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
 }
