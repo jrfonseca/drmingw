@@ -448,6 +448,7 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
     BOOL bInsideWine = isInsideWine();
 
     DWORD64 PrevFrameStackOffset = StackFrame.AddrStack.Offset - 1;
+    BOOL bPrevFrameSameStack = FALSE;
     int nudge = 0;
 
     while (TRUE) {
@@ -522,11 +523,16 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
         }
 
         // Basic sanity check to make sure  the frame is OK.  Bail if not.
-        if (StackFrame.AddrStack.Offset <= PrevFrameStackOffset ||
+        // On ARM64, a leaf function's caller has the same stack pointer, but
+        // two leaf functions can't be in a row.
+        BOOL bSameStack = StackFrame.AddrStack.Offset == PrevFrameStackOffset;
+        if (StackFrame.AddrStack.Offset < PrevFrameStackOffset ||
+            (bSameStack && (MachineType != IMAGE_FILE_MACHINE_ARM64 || bPrevFrameSameStack)) ||
             StackFrame.AddrPC.Offset == 0xBAADF00D) {
             break;
         }
         PrevFrameStackOffset = StackFrame.AddrStack.Offset;
+        bPrevFrameSameStack = bSameStack;
 
         // Wine's StackWalk64 implementation on certain yield never ending
         // stack backtraces unless one bails out when AddrFrame is zero.
