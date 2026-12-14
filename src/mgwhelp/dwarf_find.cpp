@@ -56,8 +56,12 @@ find_symbol_cbW(uint64_t addr,
         break;
 
     default:
+        // dwarfstack calls back for each inline function, then for the
+        // function they're inlined in, whose name is the one kept.  Any can
+        // lack a name (e.g., GCC's LTO emits inlined subroutines without
+        // DW_AT_abstract_origin), and then the PE symbols name it.
         auto info = (struct dwarf_symbol_info *)context;
-        info->functionname = funcname;
+        info->functionname = funcname ? funcname : "";
         info->offset_addr = addr;
         return;
     }

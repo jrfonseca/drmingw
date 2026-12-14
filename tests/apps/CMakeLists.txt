@@ -296,6 +296,8 @@ if (MINGW)
     add_dwarf_app (_dwarf5 -gdwarf-5)
     add_dwarf_app (_O2_dwarf4 ${DWARF_O2_FLAGS} -gdwarf-4)
     add_dwarf_app (_O2_dwarf5 ${DWARF_O2_FLAGS} -gdwarf-5)
+    # Inlining across compilation units
+    add_dwarf_app (_lto -O2 -flto)
     # Discards b_unused(), leaving debug information for code at address 0
     add_dwarf_app (_gc -ffunction-sections -Wl,--gc-sections)
     if (CMAKE_C_COMPILER_ID STREQUAL "GNU")

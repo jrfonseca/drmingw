@@ -41,7 +41,9 @@ extern "C" {
 // a trap at -O2.
 extern int *volatile dwarf_null;
 
-#define CRASH() (*dwarf_null = 0)
+// Each crash stores a different value, so that the compiler can't merge
+// otherwise identical functions (e.g., GCC's -fipa-icf with LTO) or code paths.
+#define CRASH() (*dwarf_null = __LINE__)
 
 
 // dwarf.c
