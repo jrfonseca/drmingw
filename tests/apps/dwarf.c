@@ -40,6 +40,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <windows.h>
+
 #include "dwarf_app.h"
 #include "dwarf_inline.h"
 
@@ -189,6 +191,15 @@ int
 main(int argc, char **argv)
 {
     const char *name = argc > 1 ? argv[1] : "";
+
+#ifdef DWARF_IMAGE_BASE
+    int relocated = (UINT_PTR)GetModuleHandleA(NULL) != DWARF_IMAGE_BASE;
+    if (relocated != DWARF_RELOCATED) {
+        fprintf(stderr, "dwarf: loaded at %p, %s its preferred base\n",
+                (void *)GetModuleHandleA(NULL), relocated ? "not" : "at");
+        return 3;
+    }
+#endif
 
     // A path which GCC moves into main.cold at -O2, as it ends in abort()
     if (UNLIKELY(strcmp(name, "cold") == 0)) {

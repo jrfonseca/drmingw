@@ -283,6 +283,8 @@ add_dependencies (dll_relocated dll_relocated_dll)
 # information and optimization flags, each of which the toolchain supports.
 #
 
+target_arch (TARGET_ARCH)
+
 if (MINGW)
     set (DWARF_SOURCES dwarf.c dwarf_b.c dwarf_cxx.cpp)
 
@@ -325,6 +327,17 @@ if (MINGW)
     add_dwarf_app (_lto -O2 -flto)
     # Discards b_unused(), leaving debug information for code at address 0
     add_dwarf_app (_gc -ffunction-sections -Wl,--gc-sections)
+    # The loader must relocate an executable whose preferred base is where
+    # KUSER_SHARED_DATA always is, even under Wine, which otherwise loads
+    # executables at their preferred base.  Windows relocates all others, as
+    # they're built for ASLR, but not those built without it (except on arm64,
+    # which requires ASLR).  dwarf.c checks which of these it got.
+    add_dwarf_app (_relocated -Wl,--image-base,0x7ffe0000
+        -DDWARF_IMAGE_BASE=0x7ffe0000 -DDWARF_RELOCATED=1)
+    if (NOT TARGET_ARCH STREQUAL "aarch64")
+        add_dwarf_app (_fixed -Wl,--disable-dynamicbase -Wl,--image-base,0x10000000
+            -DDWARF_IMAGE_BASE=0x10000000 -DDWARF_RELOCATED=0)
+    endif ()
     if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
         # Macro information, which Clang doesn't emit for PE targets
         add_dwarf_app (_g3 -g3)
@@ -341,8 +354,6 @@ endif ()
 # this directory, executables to the build directory), so that the build can
 # be moved or downloaded elsewhere.
 #
-
-target_arch (TARGET_ARCH)
 
 set (MANIFEST_APPS "")
 foreach (_app IN LISTS APPS)
