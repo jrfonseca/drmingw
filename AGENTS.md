@@ -74,6 +74,7 @@ cmake --build build/mingw64
 | `TARGETS` | Targets to build and test (see above) |
 | `COVERAGE=1` | Enable gcov coverage and write `coverage.html` into the build directory (not for Release builds) |
 | `PACKAGE=true` | Build the `package` target (a `.7z`). Defaults to `$CI`. Only `ci/build-clang.sh` and `ci/build.ps1` package; `ci/build.sh` never does. |
+| `WINE_NATIVE_DBGHELP=1` | Under Wine, test with Microsoft's DbgHelp throughout, not only the test apps with PDBs (see Test apps) |
 | `CLANG_TIDY=false` | Skip clang-tidy in `ci/build-clang.sh`, which otherwise runs it on each build |
 | `BUILD_DIR` | Defaults to `$PWD/build` |
 | `WINE` | Defaults to `which wine` |
@@ -142,11 +143,13 @@ cmake build/mingw64 "-DTEST_APPS=$PWD/build/apps/gcc-13-x86_64-linux;$PWD/build/
 - `// CHECK_FRAME: [<module>!]<function> <file>@<marker>`: the first stack dump's frames, in order from the top, must have that function, at the line of `<file>` (relative to the source) that has a `// @<marker>` comment. Prefer it to `CHECK_STDERR` regexes for frames.
 - `// CASE: <name>`: the annotations after it, up to the next `CASE`, apply only to that case; those before the first apply to every case. Each case is a test of its own, `apps/<build>/<app>/<case>`, which runs the app with the case name as its argument (`test.py --case=<name>`).
 
-Known failures are marked `WILL_FAIL` in `tests/apps.cmake`, by app or by `<app>/<case>`: with GCC (`TEST_APPS_GCC_XFAIL`), and with GCC for i686 on Windows (`TEST_APPS_GCC_X86_WINDOWS_XFAIL`). Each test has a 300 s timeout.
+Known failures are marked `WILL_FAIL` in `tests/apps.cmake`, by app or by `<app>/<case>`: with GCC (`TEST_APPS_GCC_XFAIL`), and with GCC for i686 with Microsoft's DbgHelp, on Windows or under Wine with `WINE_NATIVE_DBGHELP` (`TEST_APPS_GCC_X86_DBGHELP_XFAIL`). Each test has a 300 s timeout.
 
 The `dwarf*` apps build the same sources (`tests/apps/dwarf*.{c,cpp,h}`) with different DWARF: versions 3 to 5, `-O2`, line tables only, LTO, `--gc-sections`, and with GCC also `-g3` and `-gdwarf64`. Two more are built for where they load: `dwarf_relocated`, which the loader must relocate even under Wine, and `dwarf_fixed`, built without ASLR, which loads at its preferred base even on Windows (neither is built for aarch64). Each case crashes in one kind of code (other compilation units, inline functions, cold paths, clones, macros, C++ names) and checks the frames. To cover another kind of code, add a case; to cover another kind of DWARF, add an `add_dwarf_app` in `tests/apps/CMakeLists.txt`. mgwhelp doesn't fall back to DbgHelp for modules with DWARF, so Wine's DbgHelp, which reads DWARF too, can't hide its failures.
 
 **Apps with PDBs.** `ci/build-clang.sh` also builds the x86_64 and i686 apps with `-DAPPS_PDB=ON` (Clang only), into `clang-pdb-<major>-<arch>-linux`: CodeView in a `.pdb` next to each binary, which embeds only the PDB's name, and no DWARF (`-Wl,-S`), so symbols come only from the PDB, through DbgHelp. Of the `dwarf*` apps, only the plain `dwarf` is built. `apps.json` records `"debug_info": "pdb"` (or `"dwarf"`; MSVC builds are `pdb`). Wine's DbgHelp can't read PDBs, so under Wine `tests/apps.cmake` runs these builds only when `WINDBG_DIR` is set (Microsoft's dbghelp.dll, which `ci/build-clang.sh` downloads into `downloads/dbghelp/{win64,win32}` and the build copies next to catchsegv, without symsrv.dll, so that tests don't query Microsoft's symbol server), with `WINEDLLOVERRIDES=dbghelp,dbgcore=n`. MSVC app builds are still not tested under Wine.
+
+**Microsoft's DbgHelp throughout, under Wine.** To look into bugs specific to Microsoft's DbgHelp without Windows, configure with `-DWINE_NATIVE_DBGHELP=ON` and `WINDBG_DIR` (or run `WINE_NATIVE_DBGHELP=1 ci/build.sh` or `ci/build-clang.sh`, which download it). Then all tests under Wine use it, except exchndl's: in-process, it lists modules with `RtlQueryProcessDebugInformation`, which Wine stubs, so it finds none. Known differences from Wine's DbgHelp: `TEST_APPS_GCC_X86_DBGHELP_XFAIL` applies, as on Windows. CI doesn't use it.
 
 ### Checks that don't run tests
 

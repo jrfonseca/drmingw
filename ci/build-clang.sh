@@ -27,25 +27,6 @@ ln -sf $llvm_basename downloads/llvm-mingw
 
 
 #
-# Download Microsoft's DbgHelp, for the test apps with PDBs
-#
-
-# Prints the directory with DbgHelp for the given flavour (win32 or win64)
-dbghelp_dir () {
-	local flavour=$1 sum
-	eval sum=\$dbghelp_${flavour}_sum
-	if ! test -f downloads/dbghelp-$flavour.7z
-	then
-		wget -q -O downloads/dbghelp-$flavour.7z.tmp $dbghelp_url/dbghelp-$flavour.7z
-		echo "$sum  downloads/dbghelp-$flavour.7z.tmp" | sha256sum --check --quiet
-		mv downloads/dbghelp-$flavour.7z.tmp downloads/dbghelp-$flavour.7z
-	fi
-	test -f downloads/dbghelp/$flavour/dbghelp.dll || 7z x -y -odownloads/dbghelp/$flavour downloads/dbghelp-$flavour.7z > /dev/null
-	echo "$PWD/downloads/dbghelp/$flavour"
-}
-
-
-#
 # Build
 #
 
@@ -136,7 +117,7 @@ do
 		;;
 	esac
 
-	cmake -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE "-DPACKAGE_VERSION=$PACKAGE_VERSION" -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps" ${windbg_dir:+"-DWINDBG_DIR=$windbg_dir"} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+	cmake -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE "-DPACKAGE_VERSION=$PACKAGE_VERSION" -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps" ${windbg_dir:+"-DWINDBG_DIR=$windbg_dir"} -DWINE_NATIVE_DBGHELP=$WINE_NATIVE_DBGHELP -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 	coverage_reset $BUILD_DIR/$target
 	build_targets="--target all --target check"
 	if [ "$PACKAGE" = true ]

@@ -84,11 +84,12 @@ set (TEST_APPS_GCC_XFAIL
 )
 
 # GCC's LTO omits the frame pointer of a_crash and b_crash for i686, despite
-# -fno-omit-frame-pointer, and DbgHelp's stack walk on i686 needs it, unlike
-# Wine's, which reads DWARF CFI, so their callers' frames are missing.  These
-# are marked as expected failures of the GCC i686 apps on Windows, so that
-# they're noticed once fixed.
-set (TEST_APPS_GCC_X86_WINDOWS_XFAIL
+# -fno-omit-frame-pointer, and Microsoft's DbgHelp's stack walk on i686 needs
+# it, unlike Wine's, which reads DWARF CFI, so their callers' frames are
+# missing.  These are marked as expected failures of the GCC i686 apps with
+# Microsoft's DbgHelp (on Windows, or under Wine with WINE_NATIVE_DBGHELP), so
+# that they're noticed once fixed.
+set (TEST_APPS_GCC_X86_DBGHELP_XFAIL
     dwarf_lto/plain_a
     dwarf_lto/plain_b
 )
@@ -206,8 +207,9 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
                 (TEST_APP_NAME IN_LIST TEST_APPS_GCC_XFAIL OR TEST_APP_ID IN_LIST TEST_APPS_GCC_XFAIL))
                 set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
             endif ()
-            if (TEST_APPS_COMPILER_ID STREQUAL "GNU" AND TEST_APPS_ARCH STREQUAL "x86" AND NOT TEST_APPS_WINE AND
-                TEST_APP_ID IN_LIST TEST_APPS_GCC_X86_WINDOWS_XFAIL)
+            if (TEST_APPS_COMPILER_ID STREQUAL "GNU" AND TEST_APPS_ARCH STREQUAL "x86" AND
+                (NOT TEST_APPS_WINE OR WINE_NATIVE_DBGHELP) AND
+                TEST_APP_ID IN_LIST TEST_APPS_GCC_X86_DBGHELP_XFAIL)
                 set_tests_properties (${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
             endif ()
         endforeach ()

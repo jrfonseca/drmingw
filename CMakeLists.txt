@@ -46,6 +46,14 @@ set (CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 
 find_package (WinDbg)
 
+# Under Wine, the tests use Microsoft's DbgHelp, from WINDBG_DIR, only for the
+# test apps with PDBs, which Wine's can't read.  This makes them use it for all
+# but exchndl's (see tests/CMakeLists.txt), to look into bugs specific to it.
+option (WINE_NATIVE_DBGHELP "Under Wine, test with Microsoft's DbgHelp from WINDBG_DIR throughout" OFF)
+if (WINE_NATIVE_DBGHELP AND CMAKE_CROSSCOMPILING_EMULATOR AND NOT WINDBG_FOUND)
+    message (FATAL_ERROR "WINE_NATIVE_DBGHELP needs WINDBG_DIR")
+endif ()
+
 include_directories (
     ${CMAKE_SOURCE_DIR}/thirdparty/libiberty
 )

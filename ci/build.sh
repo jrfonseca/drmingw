@@ -60,9 +60,11 @@ do
 	case $target in
 	mingw64)
 		triplet=x86_64-w64-mingw32
+		flavour=win64
 		;;
 	mingw32)
 		triplet=i686-w64-mingw32
+		flavour=win32
 		;;
 	*)
 		echo "error: unknown target '$target'" 1>&2
@@ -70,7 +72,15 @@ do
 		;;
 	esac
 
-	cmake_$target -B $BUILD_DIR/$target -S . -G Ninja -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE "-DPACKAGE_VERSION=$PACKAGE_VERSION" -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps"
+	# Microsoft's DbgHelp, only for WINE_NATIVE_DBGHELP=1, as the PDB test
+	# apps are tested by ci/build-clang.sh
+	windbg_dir=
+	if [ "$WINE_NATIVE_DBGHELP" -ne 0 ]
+	then
+		windbg_dir=$(dbghelp_dir $flavour)
+	fi
+
+	cmake_$target -B $BUILD_DIR/$target -S . -G Ninja -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE "-DPACKAGE_VERSION=$PACKAGE_VERSION" -DCMAKE_CROSSCOMPILING_EMULATOR=$WINE -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps" ${windbg_dir:+"-DWINDBG_DIR=$windbg_dir"} -DWINE_NATIVE_DBGHELP=$WINE_NATIVE_DBGHELP
 	cmake --build $BUILD_DIR/$target --target all
 	coverage_reset $BUILD_DIR/$target
 

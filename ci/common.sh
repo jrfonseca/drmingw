@@ -4,6 +4,29 @@
 # root.  To set up the environment by hand, source ci/setenv.sh instead.
 #
 
+# Under Wine, test with Microsoft's DbgHelp throughout, rather than only the
+# test apps with PDBs (see WINE_NATIVE_DBGHELP in CMakeLists.txt), with
+# WINE_NATIVE_DBGHELP=1
+WINE_NATIVE_DBGHELP=${WINE_NATIVE_DBGHELP:-0}
+
+. ci/dependencies-dbghelp.sh
+
+# Downloads Microsoft's DbgHelp of the given flavour (win32 or win64), and
+# prints its directory, to pass as WINDBG_DIR
+dbghelp_dir () {
+	local flavour=$1 sum
+	eval sum=\$dbghelp_${flavour}_sum
+	mkdir -p downloads
+	if ! test -f downloads/dbghelp-$flavour.7z
+	then
+		wget -q -O downloads/dbghelp-$flavour.7z.tmp $dbghelp_url/dbghelp-$flavour.7z
+		echo "$sum  downloads/dbghelp-$flavour.7z.tmp" | sha256sum --check --quiet
+		mv downloads/dbghelp-$flavour.7z.tmp downloads/dbghelp-$flavour.7z
+	fi
+	test -f downloads/dbghelp/$flavour/dbghelp.dll || 7z x -y -odownloads/dbghelp/$flavour downloads/dbghelp-$flavour.7z > /dev/null
+	echo "$PWD/downloads/dbghelp/$flavour"
+}
+
 # Major version of the given compiler, to name test app builds with
 compiler_major () {
 	local version

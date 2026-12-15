@@ -223,7 +223,7 @@ jobs:
         path: |
           downloads/*.xz
           downloads/*.7z
-        key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
+        key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh', 'ci/dependencies-dbghelp.sh') }}
     - uses: ./.github/actions/apt-get-install
       timeout-minutes: 15
       with:
@@ -255,7 +255,7 @@ jobs:
         path: |
           downloads/*.xz
           downloads/*.7z
-        key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh') }}
+        key: ${{ runner.os }}-${{ hashFiles('ci/dependencies-clang.sh', 'ci/dependencies-dbghelp.sh') }}
     - uses: ./.github/actions/apt-get-install
       timeout-minutes: 15
       with:
