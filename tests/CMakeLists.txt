@@ -526,14 +526,9 @@ include (apps.cmake)
 # the build copies next to the binaries (see src/mgwhelp), as the test apps with
 # PDBs do anyway (see apps.cmake).
 #
-# Except for exchndl's tests, which use DbgHelp in-process: there it finds the
-# loaded modules through RtlQueryProcessDebugInformation, which Wine stubs, to
-# return no modules, so it finds no symbols, nor unwind information.
-#
 
 if (WINE_NATIVE_DBGHELP AND CMAKE_CROSSCOMPILING_EMULATOR)
     get_property (WINDBG_TESTS DIRECTORY PROPERTY TESTS)
-    list (FILTER WINDBG_TESTS EXCLUDE REGEX "^test_exchndl_")
     set_tests_properties (${WINDBG_TESTS} PROPERTIES
         ENVIRONMENT_MODIFICATION "WINEDLLOVERRIDES=string_append:\;dbghelp,dbgcore=n"
     )
