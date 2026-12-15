@@ -67,9 +67,12 @@ if (WINDBG_FOUND)
 
     # Also next to the built binaries, for the tests of test apps with PDBs
     # under Wine (see tests/apps.cmake).  Wine still prefers its builtin
-    # DbgHelp, unless WINEDLLOVERRIDES tells it otherwise.
+    # DbgHelp, unless WINEDLLOVERRIDES tells it otherwise.  Not symsrv.dll,
+    # without which DbgHelp skips the symbol server in the default search path
+    # (see InitializeSym), as Wine's DLLs aren't there, and asking for each made
+    # every test 0.5 s slower.
     if (CMAKE_CROSSCOMPILING_EMULATOR)
-        set (WINDBG_FILES dbghelp.dll symsrv.dll symsrv.yes)
+        set (WINDBG_FILES dbghelp.dll)
         if (EXISTS "${WINDBG_DIR}/dbgcore.dll")
             list (APPEND WINDBG_FILES dbgcore.dll)
         endif ()
