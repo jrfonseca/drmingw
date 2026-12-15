@@ -141,6 +141,7 @@ cmake build/mingw64 "-DTEST_APPS=$PWD/build/apps/gcc-13-x86_64-linux;$PWD/build/
 
 - `// CHECK_EXIT_CODE:`, `// CHECK_STDOUT:`, `// CHECK_STDERR:`, and `// CATCHSEGV_OPTIONS: <options>`.
 - `// CHECK_FRAME: [<module>!]<function> <file>@<marker>`: the first stack dump's frames, in order from the top, must have that function, at the line of `<file>` (relative to the source) that has a `// @<marker>` comment. Prefer it to `CHECK_STDERR` regexes for frames.
+- `// RUN_WITH: exchndl`: run the app without catchsegv, passing it the path of `exchndl.dll` (`test.py --exchndl`), which it loads and has report to stderr. The main build passes it only for apps of its own architecture; the others skip.
 - `// CASE: <name>`: the annotations after it, up to the next `CASE`, apply only to that case; those before the first apply to every case. Each case is a test of its own, `apps/<build>/<app>/<case>`, which runs the app with the case name as its argument (`test.py --case=<name>`).
 
 Known failures are marked `WILL_FAIL` in `tests/apps.cmake`, by app or by `<app>/<case>`: with GCC (`TEST_APPS_GCC_XFAIL`), and with GCC for i686 with Microsoft's DbgHelp, on Windows or under Wine with `WINE_NATIVE_DBGHELP` (`TEST_APPS_GCC_X86_DBGHELP_XFAIL`). Each test has a 300 s timeout.

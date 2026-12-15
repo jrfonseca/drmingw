@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <malloc.h>
 #include <dbghelp.h>
+#include <psapi.h>
 
 #include <algorithm>
 #include <string>
@@ -74,6 +75,51 @@ writeReport(const wchar_t *szText)
 }
 
 
+// Load the process' modules into DbgHelp, each with a handle to its file, as
+// DbgHelp only looks for PDBs in a module's directory when it has one
+// (https://github.com/jrfonseca/drmingw/issues/91), which it doesn't when it
+// invades the process itself.  The handles must stay open until SymCleanup.
+static void
+loadModules(HANDLE hProcess, std::vector<HANDLE> &files)
+{
+    std::vector<HMODULE> modules(256);
+    DWORD cbNeeded = 0;
+    while (EnumProcessModules(hProcess, modules.data(), modules.size() * sizeof(HMODULE),
+                              &cbNeeded) &&
+           cbNeeded > modules.size() * sizeof(HMODULE)) {
+        modules.resize(cbNeeded / sizeof(HMODULE));
+    }
+    modules.resize(std::min<size_t>(modules.size(), cbNeeded / sizeof(HMODULE)));
+
+    for (HMODULE hModule : modules) {
+        DWORD nSize = MAX_PATH;
+        std::vector<WCHAR> path(nSize);
+        DWORD dwRet;
+        while ((dwRet = GetModuleFileNameW(hModule, path.data(), nSize)) == nSize) {
+            nSize *= 2;
+            path.resize(nSize);
+        }
+        MODULEINFO ModuleInfo;
+        if (!dwRet || !GetModuleInformation(hProcess, hModule, &ModuleInfo, sizeof ModuleInfo)) {
+            continue;
+        }
+
+        HANDLE hFile = CreateFileW(path.data(), GENERIC_READ,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                   nullptr, OPEN_EXISTING, 0, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) {
+            hFile = nullptr;
+        } else {
+            files.push_back(hFile);
+        }
+
+        SymLoadModuleExW(hProcess, hFile, path.data(), nullptr,
+                         (DWORD64)(UINT_PTR)ModuleInfo.lpBaseOfDll, ModuleInfo.SizeOfImage,
+                         nullptr, 0);
+    }
+}
+
+
 static void
 GenerateExceptionReport(PEXCEPTION_POINTERS pExceptionInfo)
 {
@@ -96,7 +142,10 @@ GenerateExceptionReport(PEXCEPTION_POINTERS pExceptionInfo)
 
     SetSymOptions(FALSE);
 
-    if (InitializeSym(hProcess, TRUE)) {
+    if (InitializeSym(hProcess, FALSE)) {
+        std::vector<HANDLE> files;
+        loadModules(hProcess, files);
+
         dumpException(hProcess, pExceptionRecord);
 
         PCONTEXT pContext = pExceptionInfo->ContextRecord;
@@ -119,6 +168,10 @@ GenerateExceptionReport(PEXCEPTION_POINTERS pExceptionInfo)
 
         if (!SymCleanup(hProcess)) {
             assert(0);
+        }
+
+        for (HANDLE hFile : files) {
+            CloseHandle(hFile);
         }
     }
 

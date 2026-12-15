@@ -152,8 +152,11 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
     set (TEST_APPS_BUILD_TESTS)
     if (TEST_APPS_ARCH STREQUAL CATCHSEGV_ARCH)
         set (TEST_APPS_CROSS_ARCH FALSE)
+        # exchndl.dll runs inside the app, so only for apps of its own arch
+        set (TEST_APPS_EXCHNDL_ARGS "--exchndl=$<TARGET_FILE:exchndl>")
     else ()
         set (TEST_APPS_CROSS_ARCH TRUE)
+        set (TEST_APPS_EXCHNDL_ARGS)
     endif ()
 
     string (JSON TEST_APPS_COUNT LENGTH "${TEST_APPS_JSON}" apps)
@@ -189,6 +192,7 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
                     ${CMAKE_CURRENT_SOURCE_DIR}/apps/test.py
                     "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
                     ${TEST_APP_CASE_ARGS}
+                    ${TEST_APPS_EXCHNDL_ARGS}
                     $<TARGET_FILE:catchsegv>
                     "${TEST_APPS_DIR}/${TEST_APP_EXE}"
                     "${TEST_APP_SOURCE_PATH}"

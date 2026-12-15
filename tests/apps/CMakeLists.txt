@@ -302,6 +302,42 @@ add_custom_command (TARGET dll_relocated_dll POST_BUILD
 )
 add_dependencies (dll_relocated dll_relocated_dll)
 
+# An executable and two DLLs, one in a subdirectory, whose PDBs are moved next
+# to them after linking, so that the paths recorded in them no longer exist,
+# and DbgHelp must find them in each module's directory
+# (https://github.com/jrfonseca/drmingw/issues/91.)
+if (APPS_DEBUG_INFO STREQUAL "pdb")
+    add_library (pdb_moved_dll SHARED pdb_moved_dll.c)
+    add_library (pdb_moved_sub SHARED pdb_moved_sub.c)
+    set_target_properties (pdb_moved_dll pdb_moved_sub PROPERTIES PREFIX "")
+    set_target_properties (pdb_moved_sub PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/pdb_moved_sub/$<0:>
+    )
+    add_test_executable (pdb_moved pdb_moved.c)
+    target_link_libraries (pdb_moved PRIVATE pdb_moved_dll)
+    add_dependencies (pdb_moved pdb_moved_sub)
+    set (_pdb_dir ${CMAKE_BINARY_DIR}/pdb_moved.tmp)
+    file (MAKE_DIRECTORY ${_pdb_dir})
+    foreach (_target IN ITEMS pdb_moved pdb_moved_dll pdb_moved_sub)
+        if (MSVC)
+            set_target_properties (${_target} PROPERTIES
+                PDB_OUTPUT_DIRECTORY ${_pdb_dir}
+                PDB_OUTPUT_DIRECTORY_DEBUG ${_pdb_dir}
+            )
+        else ()
+            # The full path, rather than APPS_PDB's name only
+            target_link_options (${_target} PRIVATE
+                -Wl,--pdb=${_pdb_dir}/${_target}.pdb
+                "SHELL:-Xlinker -Xlink=-pdbaltpath:${_pdb_dir}/${_target}.pdb"
+            )
+        endif ()
+        add_custom_command (TARGET ${_target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rename ${_pdb_dir}/${_target}.pdb $<TARGET_FILE_DIR:${_target}>/${_target}.pdb
+            VERBATIM
+        )
+    endforeach ()
+endif ()
+
 #
 # The dwarf apps: the same sources (see dwarf.c), built with different debug
 # information and optimization flags, each of which the toolchain supports.

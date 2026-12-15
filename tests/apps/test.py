@@ -34,6 +34,10 @@ A `// CASE: <name>` annotation starts a case: the annotations after it, up to
 the next one, apply to that case only, while those before the first apply to
 every case.  With --case, the app runs with the case name as its argument.
 
+With `// RUN_WITH: exchndl`, the app runs without catchsegv, with the path of
+exchndl.dll (--exchndl) as its next argument, and is expected to load it and
+have it report to stderr.  Without --exchndl, the app is skipped.
+
 Exits with 0 on success, 1 on failure, and 125 if the app skipped itself.
 """
 
@@ -221,15 +225,27 @@ def test(catchsegvExe, testExe, testSrc, case):
         if name == 'CATCHSEGV_OPTIONS':
             catchsegvOptions += shlex.split(expr)
 
-    cmd = [
-        catchsegvExe,
-        '-t', '30',
-    ] + catchsegvOptions + [
-        '--',
-        testExe
-    ]
-    if case is not None:
-        cmd.append(case)
+    runWith = [expr.strip() for name, expr in annotations if name == 'RUN_WITH']
+    if runWith == ['exchndl']:
+        if not options.exchndl:
+            writeStdout('%sok - %s # skip: no --exchndl%s\n' % (GREEN, testExe, NORMAL))
+            return None
+        cmd = [testExe]
+        if case is not None:
+            cmd.append(case)
+        cmd.append(os.path.abspath(options.exchndl))
+    elif runWith:
+        raise ValueError('%s: unsupported RUN_WITH %s' % (testSrc, ', '.join(runWith)))
+    else:
+        cmd = [
+            catchsegvExe,
+            '-t', '30',
+        ] + catchsegvOptions + [
+            '--',
+            testExe
+        ]
+        if case is not None:
+            cmd.append(case)
 
     emulator = [arg for arg in options.emulator.split(';') if arg]
     cmd = emulator + cmd
@@ -350,6 +366,8 @@ def main():
         help='always show the output')
     parser.add_argument('--case', default=None,
         help='the `// CASE:` of the source to run')
+    parser.add_argument('--exchndl', default=None,
+        help='path to exchndl.dll, for `// RUN_WITH: exchndl` apps')
     parser.add_argument('catchsegv', help='path to catchsegv.exe')
     parser.add_argument('app', help='path to the test app executable')
     parser.add_argument('source', help='path to the test app source')

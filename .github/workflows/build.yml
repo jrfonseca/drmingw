@@ -74,6 +74,8 @@ jobs:
           build/apps/*/*.exe
           build/apps/*/*.pdb
           build/apps/*/*.dll
+          build/apps/*/pdb_moved_sub/*.dll
+          build/apps/*/pdb_moved_sub/*.pdb
         if-no-files-found: error
 
   build-native:
@@ -237,6 +239,8 @@ jobs:
           build/apps/*/*.exe
           build/apps/*/*.pdb
           build/apps/*/*.dll
+          build/apps/*/pdb_moved_sub/*.dll
+          build/apps/*/pdb_moved_sub/*.pdb
         if-no-files-found: error
 
   build-cross-clang:
