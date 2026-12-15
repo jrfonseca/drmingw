@@ -4,38 +4,6 @@
 # root.  To set up the environment by hand, source ci/setenv.sh instead.
 #
 
-cmake_ () {
-	set +x
-	test "$1" = "-B"
-	if test -f "$2/CMakeCache.txt"
-	then
-		# Reconfigure existing build trees only if ENABLE_COVERAGE,
-		# TEST_APPS, WINDBG_DIR, PACKAGE_VERSION or CMAKE_EXPORT_COMPILE_COMMANDS
-		# changed
-		local arg name value
-		for arg in "$@"
-		do
-			case "$arg" in
-			-DENABLE_COVERAGE=*|-DTEST_APPS=*|-DWINDBG_DIR=*|-DPACKAGE_VERSION=*|-DCMAKE_EXPORT_COMPILE_COMMANDS=*)
-				name=${arg#-D}
-				name=${name%%=*}
-				value=${arg#*=}
-				if ! grep -qxF -e "$name:BOOL=$value" -e "$name:STRING=$value" -e "$name:PATH=$value" "$2/CMakeCache.txt"
-				then
-					set -x
-					cmake -B "$2" "$arg"
-					set +x
-				fi
-				;;
-			esac
-		done
-	else
-		set -x
-		cmake "$@"
-	fi
-	set -x
-}
-
 # Major version of the given compiler, to name test app builds with
 compiler_major () {
 	local version

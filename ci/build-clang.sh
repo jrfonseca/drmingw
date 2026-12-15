@@ -89,7 +89,7 @@ then
 		major=$(compiler_major $target)
 		arch=${target%%-*}
 		apps=$BUILD_DIR/apps/clang-$major-$arch-linux
-		cmake_ -B $apps -S tests/apps -G Ninja --toolchain $PWD/ci/toolchain/$target.cmake -DCMAKE_BUILD_TYPE=Debug
+		cmake -B $apps -S tests/apps -G Ninja --toolchain $PWD/ci/toolchain/$target.cmake -DCMAKE_BUILD_TYPE=Debug
 		cmake --build $apps --target all
 
 		# Again, with PDBs instead of DWARF, which only the x86 debuggers
@@ -97,7 +97,7 @@ then
 		case $target in
 		x86_64-*|i686-*)
 			apps=$BUILD_DIR/apps/clang-pdb-$major-$arch-linux
-			cmake_ -B $apps -S tests/apps -G Ninja --toolchain $PWD/ci/toolchain/$target.cmake -DCMAKE_BUILD_TYPE=Debug -DAPPS_PDB=ON
+			cmake -B $apps -S tests/apps -G Ninja --toolchain $PWD/ci/toolchain/$target.cmake -DCMAKE_BUILD_TYPE=Debug -DAPPS_PDB=ON
 			cmake --build $apps --target all
 			;;
 		esac
@@ -136,7 +136,7 @@ do
 		;;
 	esac
 
-	cmake_ -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE "-DPACKAGE_VERSION=$PACKAGE_VERSION" -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps" ${windbg_dir:+"-DWINDBG_DIR=$windbg_dir"} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+	cmake -B $BUILD_DIR/$target -S . -G Ninja --toolchain $toolchain -DCMAKE_BUILD_TYPE=$CMAKE_BUILD_TYPE "-DPACKAGE_VERSION=$PACKAGE_VERSION" -DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR} -DENABLE_COVERAGE=$COVERAGE "-DTEST_APPS=$test_apps" ${windbg_dir:+"-DWINDBG_DIR=$windbg_dir"} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 	coverage_reset $BUILD_DIR/$target
 	build_targets="--target all --target check"
 	if [ "$PACKAGE" = true ]

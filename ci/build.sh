@@ -6,10 +6,10 @@ set -eux
 
 
 cmake_mingw32() {
-	cmake_ "$@" --toolchain $PWD/ci/toolchain/i686-w64-mingw32-gcc.cmake
+	cmake "$@" --toolchain $PWD/ci/toolchain/i686-w64-mingw32-gcc.cmake
 }
 cmake_mingw64() {
-	cmake_ "$@" --toolchain $PWD/ci/toolchain/x86_64-w64-mingw32-gcc.cmake
+	cmake "$@" --toolchain $PWD/ci/toolchain/x86_64-w64-mingw32-gcc.cmake
 }
 
 test ! -d /usr/lib/ccache || export PATH="/usr/lib/ccache:$PATH"
