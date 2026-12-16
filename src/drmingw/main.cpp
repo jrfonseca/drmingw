@@ -36,6 +36,7 @@
 #include "log.h"
 #include "outdbg.h"
 #include "version.h"
+#include "wine.h"
 
 
 static int process_id_given = 0; /* Whether process-id was given.  */
@@ -109,6 +110,10 @@ install(REGSAM samDesired)
     debuggerCommand += L'"';
     debuggerCommand += szFile;
     debuggerCommand += L"\" -p %ld -e %ld";
+    // Wine passes only the process ID and the event, so a `%p` would expand
+    // to garbage there.
+    if (!isInsideWine())
+        debuggerCommand += L" -j %p";
     if (debugOptions.verbose_flag)
         debuggerCommand += L" -v";
     if (debugOptions.breakpoint_flag)

@@ -57,7 +57,8 @@ AEDEBUG_KEY = r'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug'
 
 VALUE_NAMES = ('Debugger', 'Auto')
 
-DEBUGGER_RE = re.compile(r'^"(?P<path>[^"]+)" -p %ld -e %ld(?P<options>.*)$')
+# The JIT_DEBUG_INFO argument is left out under Wine, which doesn't pass it.
+DEBUGGER_RE = re.compile(r'^"(?P<path>[^"]+)" -p %ld -e %ld(?P<jdinfo> -j %p)?(?P<options>.*)$')
 
 
 class Result:
@@ -157,6 +158,7 @@ class Tester:
             debugger = self.regQuery('Debugger', view)
             mo = DEBUGGER_RE.match(debugger or '')
             self.ok(mo is not None and ntpath.basename(mo.group('path')).lower() == 'drmingw.exe'
+                    and bool(mo.group('jdinfo')) == (not self.wine)
                     and mo.group('options') == options,
                     '%s sets Debugger %s (got %r)' % (description, view, debugger))
             auto = self.regQuery('Auto', view)
@@ -179,12 +181,20 @@ class Tester:
         self.checkSuccess(self.runDrMingw(['-i', '-v', '-b', '-d']), 'install with options')
         self.checkInstalled(' -v -b -d', 'install with options')
 
+    def testInstallVerbose(self):
+        # Verbose, for drmingw to log the JIT_DEBUG_INFO testJit looks for
+        self.checkSuccess(self.runDrMingw(['-i', '-v']), 'install verbose')
+        self.checkInstalled(' -v', 'install verbose')
+
     def testJit(self):
         '''Have each child crash, for the system to launch the installed drmingw.'''
         if not self.testDrMingw:
             return
+        args = [self.testDrMingw, '--aedebug']
+        if not self.wine:
+            args.append('--expect-jdinfo')
         for child in self.children:
-            result = self.run([self.testDrMingw, '--aedebug', child], timeout=JIT_TIMEOUT)
+            result = self.run(args + [child], timeout=JIT_TIMEOUT)
             self.ok(result.exitCode == 0, 'JIT debugging %s exit code is 0 (got %r)' %
                     (child, result.exitCode))
 
@@ -208,6 +218,7 @@ class Tester:
         self.diagnostic('saved %r' % saved)
         try:
             self.testInstall()
+            self.testInstallVerbose()
             self.testJit()
             self.testInstallOptions()
             self.testUninstall()

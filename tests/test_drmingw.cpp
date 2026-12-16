@@ -50,11 +50,12 @@
  * checks the message boxes drmingw shows for help, version, and command line
  * errors, and when it fails to attach.
  *
- *   test_drmingw.exe --aedebug <path/to/test_drmingw_child.exe>
+ *   test_drmingw.exe --aedebug [--expect-jdinfo] <path/to/test_drmingw_child.exe>
  *
  * has the child merely crash, for the system to launch drmingw, which must
  * already be registered as the AeDebug debugger (see test_drmingw_install.py),
- * and checks the stack trace drmingw shows.
+ * and checks the stack trace drmingw shows.  With --expect-jdinfo, it also
+ * checks drmingw, registered with `-v`, reported the system's JIT_DEBUG_INFO.
  */
 
 
@@ -543,7 +544,8 @@ testWindow(DWORD dwDrMingwProcessId,
            HANDLE hDrMingwProcess,
            bool bUi,
            size_t nExceptions,
-           bool bJitDebugInfo)
+           bool bJitDebugInfo,
+           bool bVerboseJitDebugInfo)
 {
     bool ok;
 
@@ -577,10 +579,24 @@ testWindow(DWORD dwDrMingwProcessId,
     ok = text.find(L"test_drmingw_child.cpp") != std::wstring::npos;
     test_line(ok, "source file in stack trace");
 
-    if (bJitDebugInfo) {
+    if (bVerboseJitDebugInfo) {
+        // Show which layout the system uses, e.g., for WOW64 processes
+        size_t pos = text.find(L"JIT_DEBUG_INFO ");
+        ok = pos != std::wstring::npos;
+        test_line(ok, "JIT debug info logged");
+        if (ok) {
+            size_t end = text.find_first_of(L"\r\n", pos);
+            test_diagnostic("%ls", text.substr(pos, end - pos).c_str());
+        }
+    }
+
+    if (bJitDebugInfo || bVerboseJitDebugInfo) {
         ok = text.find(L"ignoring invalid JIT debug info") == std::wstring::npos;
         test_line(ok, "JIT debug info accepted");
 
+    }
+
+    if (bJitDebugInfo) {
         // The stack trace starts from the exception's context, rather than the
         // thread's, which is waiting in the child's exception filter.
         ok = text.find(L"test_drmingw_child.exe!jitFilter") == std::wstring::npos;
@@ -873,7 +889,8 @@ usage(void)
                     "       test_drmingw.exe --name <path/to/test_drmingw_child.exe> "
                     "<path/to/drmingw.exe>\n"
                     "       test_drmingw.exe --options <path/to/drmingw.exe>\n"
-                    "       test_drmingw.exe --aedebug <path/to/test_drmingw_child.exe>\n");
+                    "       test_drmingw.exe --aedebug [--expect-jdinfo] "
+                    "<path/to/test_drmingw_child.exe>\n");
     exit(EXIT_FAILURE);
 }
 
@@ -902,6 +919,7 @@ main(void)
     bool bUi = true;
     bool bAeDebug = false;
     bool bJitDebugInfo = false;
+    bool bExpectJitDebugInfo = false;
     const wchar_t *szChildArgs = L"";
     int i = 1;
     if (i < argc && wcscmp(argv[i], L"--no-ui") == 0) {
@@ -923,6 +941,10 @@ main(void)
         bUi = false;
         bAeDebug = true;
         ++i;
+        if (i < argc && wcscmp(argv[i], L"--expect-jdinfo") == 0) {
+            bExpectJitDebugInfo = true;
+            ++i;
+        }
     }
     if (argc - i != (bAeDebug ? 1 : 2)) {
         usage();
@@ -977,7 +999,7 @@ main(void)
             // chance.  With JIT debug info, drmingw reports the exception
             // once, from it.
             testWindow(dwDrMingwProcessId, hDrMingwProcess, bUi,
-                       bAeDebug || bJitDebugInfo ? 1 : 2, bJitDebugInfo);
+                       bAeDebug || bJitDebugInfo ? 1 : 2, bJitDebugInfo, bExpectJitDebugInfo);
             if (WaitForSingleObject(hDrMingwProcess, 0) != WAIT_OBJECT_0) {
                 TerminateProcess(hDrMingwProcess, EXIT_FAILURE);
                 WaitForSingleObject(hDrMingwProcess, TIMEOUT_MS);
