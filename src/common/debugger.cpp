@@ -679,6 +679,157 @@ writeDump(DWORD dwProcessId,
 }
 
 
+// Write the minidump of an exception, given the context used for its stack
+// trace, if any.
+static void
+writeExceptionDump(DWORD dwProcessId,
+                   PPROCESS_INFO pProcessInfo,
+                   DWORD dwThreadId,
+                   HANDLE hThread,
+                   PEXCEPTION_RECORD pExceptionRecord,
+                   const CONTEXT *pContext)
+{
+    if (!pContext) {
+        writeDump(dwProcessId, pProcessInfo, nullptr);
+        return;
+    }
+
+    CONTEXT ExceptionContext = *pContext;
+#ifdef _WIN64
+    // A 64-bit debugger always writes 64-bit minidumps, even of WOW64
+    // processes, so the minidump's exception context must be the thread's
+    // native 64-bit context, rather than the WOW64 one used for the stack
+    // trace.  The 32-bit state can still be inspected with WinDbg's `.effmach
+    // x86` command, as the minidump's comment says.
+    BOOL bWow64 = FALSE;
+    IsWow64Process(pProcessInfo->hProcess, &bWow64);
+    if (bWow64) {
+        ZeroMemory(&ExceptionContext, sizeof ExceptionContext);
+        ExceptionContext.ContextFlags = CONTEXT_ALL;
+        if (!GetThreadContext(hThread, &ExceptionContext)) {
+            writeDump(dwProcessId, pProcessInfo, nullptr);
+            return;
+        }
+    }
+#endif
+
+    EXCEPTION_POINTERS ExceptionPointers;
+    ExceptionPointers.ExceptionRecord = pExceptionRecord;
+    ExceptionPointers.ContextRecord = &ExceptionContext;
+
+    MINIDUMP_EXCEPTION_INFORMATION ExceptionParam;
+    ExceptionParam.ThreadId = dwThreadId;
+    ExceptionParam.ExceptionPointers = &ExceptionPointers;
+    ExceptionParam.ClientPointers = FALSE;
+
+    writeDump(dwProcessId, pProcessInfo, &ExceptionParam);
+}
+
+
+static bool
+readProcessMemory(HANDLE hProcess, ULONG64 ullAddress, LPVOID lpBuffer, SIZE_T nSize)
+{
+    if (ullAddress > (UINT_PTR)-1) {
+        return false;
+    }
+    SIZE_T NumberOfBytesRead = 0;
+    return ReadProcessMemory(hProcess, (LPCVOID)(UINT_PTR)ullAddress, lpBuffer, nSize,
+                             &NumberOfBytesRead) &&
+           NumberOfBytesRead == nSize;
+}
+
+
+#if defined(__x86_64__) || defined(_M_X64)
+#define NATIVE_PROCESSOR_ARCHITECTURE PROCESSOR_ARCHITECTURE_AMD64
+#elif defined(__i386__) || defined(_M_IX86)
+#define NATIVE_PROCESSOR_ARCHITECTURE PROCESSOR_ARCHITECTURE_INTEL
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define NATIVE_PROCESSOR_ARCHITECTURE PROCESSOR_ARCHITECTURE_ARM64
+#else
+#error "unsupported architecture"
+#endif
+
+
+/*
+ * Read the JIT_DEBUG_INFO, in the debuggee's memory, whose address the system
+ * passes to the AeDebug debugger, with the exception record and context of
+ * the unhandled exception.  For WOW64 processes, the context is read as a
+ * WOW64_CONTEXT, as getThreadContext does.
+ *
+ * https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/-jdinfo--use-jit-debug-info-
+ */
+static bool
+readJitDebugInfo(HANDLE hProcess,
+                 ULONG64 ullAddress,
+                 DWORD *pdwThreadId,
+                 PEXCEPTION_RECORD pExceptionRecord,
+                 PCONTEXT pContext)
+{
+    JIT_DEBUG_INFO JitDebugInfo;
+    if (!readProcessMemory(hProcess, ullAddress, &JitDebugInfo, sizeof JitDebugInfo)) {
+        return false;
+    }
+
+    if (debugOptions.verbose_flag) {
+        lprintf(L"JIT_DEBUG_INFO dwSize=%lu dwProcessorArchitecture=%lu dwThreadID=%lu "
+                L"lpExceptionRecord=0x%I64x lpContextRecord=0x%I64x\n",
+                JitDebugInfo.dwSize, JitDebugInfo.dwProcessorArchitecture, JitDebugInfo.dwThreadID,
+                JitDebugInfo.lpExceptionRecord, JitDebugInfo.lpContextRecord);
+    }
+
+    if (JitDebugInfo.dwSize != sizeof JitDebugInfo) {
+        return false;
+    }
+    *pdwThreadId = JitDebugInfo.dwThreadID;
+
+    ZeroMemory(pExceptionRecord, sizeof *pExceptionRecord);
+    ZeroMemory(pContext, sizeof *pContext);
+
+#ifdef _WIN64
+    BOOL bWow64 = FALSE;
+    IsWow64Process(hProcess, &bWow64);
+    if (bWow64) {
+        if (JitDebugInfo.dwProcessorArchitecture != PROCESSOR_ARCHITECTURE_INTEL) {
+            return false;
+        }
+
+        EXCEPTION_RECORD32 ExceptionRecord32;
+        if (!readProcessMemory(hProcess, JitDebugInfo.lpExceptionRecord, &ExceptionRecord32,
+                               sizeof ExceptionRecord32)) {
+            return false;
+        }
+        pExceptionRecord->ExceptionCode = ExceptionRecord32.ExceptionCode;
+        pExceptionRecord->ExceptionFlags = ExceptionRecord32.ExceptionFlags;
+        pExceptionRecord->ExceptionAddress = (PVOID)(UINT_PTR)ExceptionRecord32.ExceptionAddress;
+        pExceptionRecord->NumberParameters =
+            std::min<DWORD>(ExceptionRecord32.NumberParameters, EXCEPTION_MAXIMUM_PARAMETERS);
+        for (DWORD i = 0; i < pExceptionRecord->NumberParameters; ++i) {
+            pExceptionRecord->ExceptionInformation[i] = ExceptionRecord32.ExceptionInformation[i];
+        }
+
+        static_assert(sizeof *pContext >= sizeof(WOW64_CONTEXT),
+                      "WOW64_CONTEXT should fit in CONTEXT");
+        return readProcessMemory(hProcess, JitDebugInfo.lpContextRecord, pContext,
+                                 sizeof(WOW64_CONTEXT));
+    }
+#endif
+
+    if (JitDebugInfo.dwProcessorArchitecture != NATIVE_PROCESSOR_ARCHITECTURE) {
+        return false;
+    }
+
+    if (!readProcessMemory(hProcess, JitDebugInfo.lpExceptionRecord, pExceptionRecord,
+                           sizeof *pExceptionRecord)) {
+        return false;
+    }
+    pExceptionRecord->ExceptionRecord = nullptr;
+    pExceptionRecord->NumberParameters =
+        std::min<DWORD>(pExceptionRecord->NumberParameters, EXCEPTION_MAXIMUM_PARAMETERS);
+
+    return readProcessMemory(hProcess, JitDebugInfo.lpContextRecord, pContext, sizeof *pContext);
+}
+
+
 /*
  * Track when the debugger is busy dumping stacks or writing minidumps, so
  * that timeouts (e.g., catchsegv's) don't kill the process meanwhile, as
@@ -847,6 +998,25 @@ DebugMainLoop(void)
                     if (!pProcessInfo->fBreakpointSignalled) {
                         pProcessInfo->fBreakpointSignalled = TRUE;
 
+                        // Read the JIT debug info before signalling the
+                        // event, as the system frees it afterwards.
+                        bool bJitDebugInfo = false;
+                        DWORD dwJitThreadId = 0;
+                        EXCEPTION_RECORD JitExceptionRecord;
+                        CONTEXT JitContext;
+                        if (debugOptions.jitDebugInfo && !debugOptions.dwThreadId) {
+                            bJitDebugInfo =
+                                readJitDebugInfo(pProcessInfo->hProcess, debugOptions.jitDebugInfo,
+                                                 &dwJitThreadId, &JitExceptionRecord,
+                                                 &JitContext) &&
+                                pProcessInfo->Threads.count(dwJitThreadId);
+                            if (!bJitDebugInfo) {
+                                lprintf(L"warning: ignoring invalid JIT debug info at 0x%I64x\n",
+                                        debugOptions.jitDebugInfo);
+                            }
+                            debugOptions.jitDebugInfo = 0;
+                        }
+
                         if (debugOptions.hEvent) {
                             SetEvent(debugOptions.hEvent);
                             CloseHandle(debugOptions.hEvent);
@@ -864,6 +1034,24 @@ DebugMainLoop(void)
                             if (dwRet == dwFailed) {
                                 lprintf(L"error: failed to resume thread %lu\n", dwThreadId);
                             }
+                        }
+
+                        // Report the unhandled exception, rather than waiting
+                        // for it to be raised again, which isn't guaranteed.
+                        if (bJitDebugInfo) {
+                            BusyGuard busyGuard;
+                            HANDLE hProcess = pProcessInfo->hProcess;
+                            HANDLE hThread = pProcessInfo->Threads[dwJitThreadId].hThread;
+                            dumpException(hProcess, &JitExceptionRecord);
+                            dumpThreadHeader(pProcessInfo, dwJitThreadId, hThread);
+                            dumpStack(hProcess, hThread, &JitContext);
+                            dumpStackModules(hProcess);
+                            writeExceptionDump(DebugEvent.dwProcessId, pProcessInfo, dwJitThreadId,
+                                               hThread, &JitExceptionRecord, &JitContext);
+                            fTerminating = TRUE;
+                            TerminateProcess(hProcess, (UINT)JitExceptionRecord.ExceptionCode);
+                            dwContinueStatus = DBG_CONTINUE;
+                            break;
                         }
 
                         /*
@@ -916,6 +1104,7 @@ DebugMainLoop(void)
             // Find the thread in the thread list
             CONTEXT ExceptionContext;
             BOOL bExceptionContext = FALSE;
+            HANDLE hExceptionThread = nullptr;
             THREAD_INFO_LIST::const_iterator it;
             for (it = pProcessInfo->Threads.begin(); it != pProcessInfo->Threads.end(); ++it) {
                 DWORD dwThreadId = it->first;
@@ -937,41 +1126,16 @@ DebugMainLoop(void)
                 if (dwThreadId == DebugEvent.dwThreadId) {
                     ExceptionContext = Context;
                     bExceptionContext = TRUE;
-#ifdef _WIN64
-                    // A 64-bit debugger always writes 64-bit minidumps, even
-                    // of WOW64 processes, so the minidump's exception context
-                    // must be the thread's native 64-bit context, rather than
-                    // the WOW64 one used for the stack trace.  The 32-bit
-                    // state can still be inspected with WinDbg's `.effmach
-                    // x86` command, as the minidump's comment says.
-                    BOOL bWow64 = FALSE;
-                    IsWow64Process(pProcessInfo->hProcess, &bWow64);
-                    if (bWow64) {
-                        ZeroMemory(&ExceptionContext, sizeof ExceptionContext);
-                        ExceptionContext.ContextFlags = CONTEXT_ALL;
-                        bExceptionContext = GetThreadContext(hThread, &ExceptionContext);
-                    }
-#endif
+                    hExceptionThread = hThread;
                 }
             }
 
             dumpStackModules(pProcessInfo->hProcess);
 
             if (!DebugEvent.u.Exception.dwFirstChance) {
-                if (bExceptionContext) {
-                    EXCEPTION_POINTERS ExceptionPointers;
-                    ExceptionPointers.ExceptionRecord = pExceptionRecord;
-                    ExceptionPointers.ContextRecord = &ExceptionContext;
-
-                    MINIDUMP_EXCEPTION_INFORMATION ExceptionParam;
-                    ExceptionParam.ThreadId = DebugEvent.dwThreadId;
-                    ExceptionParam.ExceptionPointers = &ExceptionPointers;
-                    ExceptionParam.ClientPointers = FALSE;
-
-                    writeDump(DebugEvent.dwProcessId, pProcessInfo, &ExceptionParam);
-                } else {
-                    writeDump(DebugEvent.dwProcessId, pProcessInfo, nullptr);
-                }
+                writeExceptionDump(DebugEvent.dwProcessId, pProcessInfo, DebugEvent.dwThreadId,
+                                   hExceptionThread, pExceptionRecord,
+                                   bExceptionContext ? &ExceptionContext : nullptr);
             }
 
             if (!DebugEvent.u.Exception.dwFirstChance) {

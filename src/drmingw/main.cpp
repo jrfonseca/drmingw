@@ -63,6 +63,9 @@ help(void)
                 L"\t\tAttach to the process with the given identifier\r\n"
                 L"  -eLONG, --event=LONG\r\n"
                 L"\t\tSignal an event after process is attached\r\n"
+                L"  -jADDRESS, --jdinfo=ADDRESS\r\n"
+                L"\t\tReport the exception of the JIT_DEBUG_INFO at the given\r\n"
+                L"\t\taddress (hexadecimal) of the process\r\n"
                 L"  -b, --breakpoint\tTreat debug breakpoints as exceptions\r\n"
                 L"  -v, --verbose\tVerbose output\r\n"
                 L"  -d, --debug\tDebug output\r\n",
@@ -232,13 +235,14 @@ wmain(int argc, wchar_t **argv)
                                                      {L"unattended", 0, NULL, 'U'},
                                                      {L"process-id", 1, NULL, 'p'},
                                                      {L"event", 1, NULL, 'e'},
+                                                     {L"jdinfo", 1, NULL, 'j'},
                                                      {L"tid", 1, NULL, 't'},
                                                      {L"breakpoint", 0, NULL, 'b'},
                                                      {L"verbose", 0, NULL, 'v'},
                                                      {L"debug", 0, NULL, 'd'},
                                                      {NULL, 0, NULL, 0}};
 
-        c = getoptW_long_only(argc, argv, L"?hViup:e:t:vbd", long_options, &option_index);
+        c = getoptW_long_only(argc, argv, L"?hViup:e:j:t:vbd", long_options, &option_index);
 
         if (c == -1)
             break; /* Exit from `while (1)' loop.  */
@@ -304,6 +308,15 @@ wmain(int argc, wchar_t **argv)
                 return 1;
             }
             debugOptions.hEvent = (HANDLE)(INT_PTR)wcstol(optarg, NULL, 0);
+            break;
+
+        case 'j': /* Report the exception of the given JIT_DEBUG_INFO.  */
+            if (debugOptions.jitDebugInfo) {
+                MessageBoxW(NULL, L"`--jdinfo' (`-j') option redeclared", L"" PACKAGE,
+                            MB_OK | MB_ICONSTOP);
+                return 1;
+            }
+            debugOptions.jitDebugInfo = wcstoull(optarg, NULL, 16);
             break;
 
         case 't': {

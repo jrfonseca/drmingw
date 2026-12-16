@@ -26,6 +26,13 @@
  * `drmingw.exe -p <pid> -e <event>` the same way the system does when drmingw
  * is registered as the AeDebug debugger.
  *
+ *   test_drmingw_child.exe --jdinfo <path/to/drmingw.exe>
+ *
+ * does the same, but also passes `-j <address>` of a JIT_DEBUG_INFO with the
+ * exception record and context, as the system does since Vista, and, rather
+ * than re-executing the faulting instruction, waits for drmingw to terminate
+ * it.
+ *
  *   test_drmingw_child.exe --tid <path/to/drmingw.exe>
  *
  * spawns `drmingw.exe -p <pid> -e <event> -t <tid>` with a suspended thread,
@@ -62,6 +69,11 @@ static int *volatile g_pNull = nullptr;
 
 static const wchar_t *g_szDrMingw = nullptr;
 
+static bool g_bJitDebugInfo = false;
+static EXCEPTION_RECORD g_ExceptionRecord;
+static CONTEXT g_Context;
+static JIT_DEBUG_INFO g_JitDebugInfo;
+
 
 static NO_INLINE void
 FaultingFunction(void)
@@ -73,8 +85,6 @@ FaultingFunction(void)
 static LONG WINAPI
 jitFilter(PEXCEPTION_POINTERS pExceptionInfo)
 {
-    (void)pExceptionInfo;
-
     // Mimic what the system does with the AeDebug "Debugger" command line:
     // create an inheritable event, launch the debugger with our process ID and
     // the event handle, and wait for the debugger to signal it once attached.
@@ -85,9 +95,27 @@ jitFilter(PEXCEPTION_POINTERS pExceptionInfo)
         ExitProcess(EXIT_FAILURE);
     }
 
-    wchar_t szCommand[MAX_PATH + 64];
-    _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" -p %lu -e %Iu", g_szDrMingw,
-               GetCurrentProcessId(), (UINT_PTR)hEvent);
+    wchar_t szCommand[MAX_PATH + 96];
+    int len = _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" -p %lu -e %Iu", g_szDrMingw,
+                         GetCurrentProcessId(), (UINT_PTR)hEvent);
+    if (g_bJitDebugInfo && len > 0 && len < (int)_countof(szCommand)) {
+        g_ExceptionRecord = *pExceptionInfo->ExceptionRecord;
+        g_Context = *pExceptionInfo->ContextRecord;
+        g_JitDebugInfo.dwSize = sizeof g_JitDebugInfo;
+#if defined(_M_X64) || defined(__x86_64__)
+        g_JitDebugInfo.dwProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
+#elif defined(_M_ARM64) || defined(__aarch64__)
+        g_JitDebugInfo.dwProcessorArchitecture = PROCESSOR_ARCHITECTURE_ARM64;
+#else
+        g_JitDebugInfo.dwProcessorArchitecture = PROCESSOR_ARCHITECTURE_INTEL;
+#endif
+        g_JitDebugInfo.dwThreadID = GetCurrentThreadId();
+        g_JitDebugInfo.lpExceptionAddress =
+            (ULONG64)(UINT_PTR)pExceptionInfo->ExceptionRecord->ExceptionAddress;
+        g_JitDebugInfo.lpExceptionRecord = (ULONG64)(UINT_PTR)&g_ExceptionRecord;
+        g_JitDebugInfo.lpContextRecord = (ULONG64)(UINT_PTR)&g_Context;
+        _snwprintf(szCommand + len, _countof(szCommand) - len, L" -j %p", (void *)&g_JitDebugInfo);
+    }
     szCommand[_countof(szCommand) - 1] = L'\0';
 
     STARTUPINFOW si = {};
@@ -104,6 +132,13 @@ jitFilter(PEXCEPTION_POINTERS pExceptionInfo)
     DWORD dwRet = WaitForMultipleObjects(2, handles, FALSE, TIMEOUT_MS);
     if (dwRet != WAIT_OBJECT_0) {
         fprintf(stderr, "child: drmingw failed to attach (%lu)\n", dwRet);
+        ExitProcess(EXIT_FAILURE);
+    }
+    if (g_bJitDebugInfo) {
+        // drmingw reports the exception from the JIT debug info, and
+        // terminates this process, before letting it run again.
+        WaitForSingleObject(pi.hProcess, TIMEOUT_MS);
+        fprintf(stderr, "child: drmingw didn't terminate this process\n");
         ExitProcess(EXIT_FAILURE);
     }
     CloseHandle(pi.hProcess);
@@ -193,8 +228,9 @@ main(void)
         return EXIT_FAILURE;
     }
     bool bTid = argv && argc == 3 && wcscmp(argv[1], L"--tid") == 0;
-    if (!argv || (argc != 2 && !bTid)) {
-        fprintf(stderr, "usage: test_drmingw_child.exe [--tid] <path/to/drmingw.exe>\n"
+    g_bJitDebugInfo = argv && argc == 3 && wcscmp(argv[1], L"--jdinfo") == 0;
+    if (!argv || (argc != 2 && !bTid && !g_bJitDebugInfo)) {
+        fprintf(stderr, "usage: test_drmingw_child.exe [--tid|--jdinfo] <path/to/drmingw.exe>\n"
                         "       test_drmingw_child.exe --wait\n"
                         "       test_drmingw_child.exe --crash\n");
         return EXIT_FAILURE;

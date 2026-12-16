@@ -30,6 +30,11 @@
  * Exit menu commands.  These don't depend on the debuggee, so needn't be
  * tested with children built by every toolchain and for every architecture.
  *
+ *   test_drmingw.exe --jdinfo <path/to/test_drmingw_child.exe> <path/to/drmingw.exe>
+ *
+ * does the same, but the child also passes drmingw a JIT_DEBUG_INFO (`-j`),
+ * which drmingw must report the exception from.
+ *
  *   test_drmingw.exe --tid <path/to/test_drmingw_child.exe> <path/to/drmingw.exe>
  *
  * does the same, but the child has drmingw resume a suspended thread (`-t`),
@@ -534,7 +539,11 @@ dismissDialog(HWND hDlg, int nId, unsigned *pAttempts = NULL)
 // Check drmingw's window shows the given number of dumps of the child's
 // exception.
 static void
-testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess, bool bUi, size_t nExceptions)
+testWindow(DWORD dwDrMingwProcessId,
+           HANDLE hDrMingwProcess,
+           bool bUi,
+           size_t nExceptions,
+           bool bJitDebugInfo)
 {
     bool ok;
 
@@ -567,6 +576,16 @@ testWindow(DWORD dwDrMingwProcessId, HANDLE hDrMingwProcess, bool bUi, size_t nE
 
     ok = text.find(L"test_drmingw_child.cpp") != std::wstring::npos;
     test_line(ok, "source file in stack trace");
+
+    if (bJitDebugInfo) {
+        ok = text.find(L"ignoring invalid JIT debug info") == std::wstring::npos;
+        test_line(ok, "JIT debug info accepted");
+
+        // The stack trace starts from the exception's context, rather than the
+        // thread's, which is waiting in the child's exception filter.
+        ok = text.find(L"test_drmingw_child.exe!jitFilter") == std::wstring::npos;
+        test_line(ok, "stack trace from the JIT debug info's context");
+    }
 
     if (!bUi) {
         return;
@@ -771,6 +790,7 @@ testOptions(const wchar_t *szDrMingw)
     testMessageBox(szDrMingw, L"--bogus", L"Invalid option '--bogus'", 1);
     testMessageBox(szDrMingw, L"-p 1 -p 2", L"`--process-id' (`-p') option redeclared", 1);
     testMessageBox(szDrMingw, L"-e 1 -e 2", L"`--event' (`-e') option redeclared", 1);
+    testMessageBox(szDrMingw, L"-j 1 -j 2", L"`--jdinfo' (`-j') option redeclared", 1);
     testMessageBox(szDrMingw, L"-p test_drmingw_does_not_exist.exe", L"Invalid process", 1);
     testMessageBox(szDrMingw, L"-i -u", L"conflicting options", 1);
     testAttachFailure(szDrMingw);
@@ -847,7 +867,8 @@ testAttachByName(const wchar_t *szChild, const wchar_t *szDrMingw)
 static void
 usage(void)
 {
-    fprintf(stderr, "usage: test_drmingw.exe [--no-ui|--tid] <path/to/test_drmingw_child.exe> "
+    fprintf(stderr, "usage: test_drmingw.exe [--no-ui|--jdinfo|--tid] "
+                    "<path/to/test_drmingw_child.exe> "
                     "<path/to/drmingw.exe>\n"
                     "       test_drmingw.exe --name <path/to/test_drmingw_child.exe> "
                     "<path/to/drmingw.exe>\n"
@@ -880,10 +901,17 @@ main(void)
 
     bool bUi = true;
     bool bAeDebug = false;
+    bool bJitDebugInfo = false;
     const wchar_t *szChildArgs = L"";
     int i = 1;
     if (i < argc && wcscmp(argv[i], L"--no-ui") == 0) {
         bUi = false;
+        ++i;
+    } else if (i < argc && wcscmp(argv[i], L"--jdinfo") == 0) {
+        // The child passes drmingw a JIT_DEBUG_INFO with `-j`
+        bUi = false;
+        bJitDebugInfo = true;
+        szChildArgs = L"--jdinfo ";
         ++i;
     } else if (i < argc && wcscmp(argv[i], L"--tid") == 0) {
         // The child spawns drmingw with `-t`, for it to resume a thread
@@ -946,8 +974,10 @@ main(void)
             // The child dumps both the first and the second chance exceptions
             // when it launches drmingw itself, whereas the system launches it
             // when the exception is unhandled, which leaves only the second
-            // chance.
-            testWindow(dwDrMingwProcessId, hDrMingwProcess, bUi, bAeDebug ? 1 : 2);
+            // chance.  With JIT debug info, drmingw reports the exception
+            // once, from it.
+            testWindow(dwDrMingwProcessId, hDrMingwProcess, bUi,
+                       bAeDebug || bJitDebugInfo ? 1 : 2, bJitDebugInfo);
             if (WaitForSingleObject(hDrMingwProcess, 0) != WAIT_OBJECT_0) {
                 TerminateProcess(hDrMingwProcess, EXIT_FAILURE);
                 WaitForSingleObject(hDrMingwProcess, TIMEOUT_MS);
