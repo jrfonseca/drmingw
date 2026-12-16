@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 ENV container=docker
 
 # See also:
@@ -9,7 +9,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN \
  apt-get update && apt-get install -qq -y \
-  ansible mingw-w64 ninja-build nsis cmake python3 wget p7zip-full xinit xz-utils xwayland-run gcovr && \
+  ansible gnupg mingw-w64 ninja-build nsis cmake python3 wget p7zip-full xinit xz-utils xwayland-run gcovr && \
  rm -rf /var/lib/apt/lists/*
 
 COPY ansible/winehq.yml /ansible/

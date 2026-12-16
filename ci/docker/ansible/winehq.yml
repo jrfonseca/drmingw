@@ -4,18 +4,17 @@
   # https://gitlab.winehq.org/wine/wine/-/wikis/Debian-Ubuntu
   - block:
     - ansible.builtin.shell: |
-        dpkg --add-architecture i386
+        set -o pipefail
+        mkdir -pm755 /etc/apt/keyrings
+        wget -O - https://dl.winehq.org/wine-builds/winehq.key | gpg --dearmor --yes -o /etc/apt/keyrings/winehq-archive.key -
+      args:
+        executable: /bin/bash
     - ansible.builtin.get_url:
-        url: https://dl.winehq.org/wine-builds/winehq.key
-        dest: /etc/apt/keyrings/winehq-archive.key
-    - ansible.builtin.get_url:
-        url: https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources
-        dest: /etc/apt/sources.list.d/winehq-noble.sources
+        url: https://dl.winehq.org/wine-builds/ubuntu/dists/resolute/winehq-resolute.sources
+        dest: /etc/apt/sources.list.d/winehq-resolute.sources
     - ansible.builtin.apt:
         pkg:
           - wine
-          - wine64
-          - wine32:i386
         state: absent
         autoremove: yes
     - ansible.builtin.apt:
