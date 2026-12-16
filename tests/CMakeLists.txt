@@ -458,33 +458,6 @@ foreach (CATCHSEGV_TEST IN LISTS CATCHSEGV_TESTS)
 endforeach ()
 
 #
-# test_drmingw_install
-#
-# Changes the machine-wide JIT debugger, so it only runs under Wine or in
-# CI, and serially, lest a crash in another test lands on it.  Once
-# installed, it checks the system launches drmingw for a crashing child of the
-# same architecture, as drmingw registers itself only for its own (and, if 64
-# bits, the 32 bits) registry view.
-#
-
-math (EXPR DRMINGW_BITS "${CMAKE_SIZEOF_VOID_P} * 8")
-add_dependencies (check drmingw test_drmingw test_drmingw_child)
-add_test (
-    NAME test_drmingw_install
-    COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/test_drmingw_install.py
-        "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
-        --bits=${DRMINGW_BITS}
-        --test-drmingw=$<TARGET_FILE:test_drmingw>
-        --child=$<TARGET_FILE:test_drmingw_child>
-        $<TARGET_FILE:drmingw>
-)
-set_tests_properties (test_drmingw_install PROPERTIES
-    SKIP_RETURN_CODE 77
-    RUN_SERIAL TRUE
-)
-
-#
 # test_dynamic_linkage
 #
 # Checks the imports and exports of the shipped binaries, and of the test
@@ -519,6 +492,40 @@ add_test (
 )
 
 include (apps.cmake)
+
+
+#
+# test_drmingw_install
+#
+# Changes the machine-wide JIT debugger, so it only runs under Wine or in
+# CI, and serially, lest a crash in another test lands on it.  Once
+# installed, it checks the system launches drmingw for a crashing child of the
+# same architecture, and, as a 64-bit drmingw also registers itself for the
+# 32-bit registry view, for the 32-bit children of the test apps (see
+# TEST_APPS_AEDEBUG_CHILDREN in apps.cmake).
+#
+
+set (TEST_DRMINGW_INSTALL_CHILDREN)
+foreach (TEST_DRMINGW_INSTALL_CHILD IN LISTS TEST_APPS_AEDEBUG_CHILDREN)
+    list (APPEND TEST_DRMINGW_INSTALL_CHILDREN "--child=${TEST_DRMINGW_INSTALL_CHILD}")
+endforeach ()
+math (EXPR DRMINGW_BITS "${CMAKE_SIZEOF_VOID_P} * 8")
+add_dependencies (check drmingw test_drmingw test_drmingw_child)
+add_test (
+    NAME test_drmingw_install
+    COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_drmingw_install.py
+        "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
+        --bits=${DRMINGW_BITS}
+        --test-drmingw=$<TARGET_FILE:test_drmingw>
+        --child=$<TARGET_FILE:test_drmingw_child>
+        ${TEST_DRMINGW_INSTALL_CHILDREN}
+        $<TARGET_FILE:drmingw>
+)
+set_tests_properties (test_drmingw_install PROPERTIES
+    SKIP_RETURN_CODE 77
+    RUN_SERIAL TRUE
+)
 
 
 #

@@ -20,8 +20,10 @@
 
 '''Test installing and uninstalling drmingw.exe as the JIT debugger.
 
-Once installed, it also has a child crash, and checks, through
-test_drmingw.exe --aedebug, that the system launches drmingw for it.
+Once installed, it also has each child crash, and checks, through
+test_drmingw.exe --aedebug, that the system launches drmingw for it.  A 64-bit
+drmingw also registers itself for the 32-bit registry view, so the children
+can be 32-bit ones too.
 
 As this changes the machine-wide AeDebug registry key, it only runs under Wine
 (which is assumed to use a dedicated prefix) or in CI (where the machine is
@@ -72,7 +74,7 @@ class Tester:
         self.emulator = [arg for arg in options.emulator.split(';') if arg]
         self.drmingw = os.path.abspath(options.drmingw)
         self.testDrMingw = options.test_drmingw
-        self.child = options.child
+        self.children = options.child or []
         self.wine = bool(self.emulator)
         # The registry views drmingw writes to: a 32-bit drmingw writes only
         # to the 32-bit view, while a 64-bit one writes to both.
@@ -178,12 +180,13 @@ class Tester:
         self.checkInstalled(' -v -b -d', 'install with options')
 
     def testJit(self):
-        '''Have a child crash, for the system to launch the installed drmingw.'''
+        '''Have each child crash, for the system to launch the installed drmingw.'''
         if not self.testDrMingw:
             return
-        result = self.run([self.testDrMingw, '--aedebug', self.child], timeout=JIT_TIMEOUT)
-        self.ok(result.exitCode == 0, 'JIT debugging exit code is 0 (got %r)' %
-                result.exitCode)
+        for child in self.children:
+            result = self.run([self.testDrMingw, '--aedebug', child], timeout=JIT_TIMEOUT)
+            self.ok(result.exitCode == 0, 'JIT debugging %s exit code is 0 (got %r)' %
+                    (child, result.exitCode))
 
     def testUninstall(self):
         self.checkSuccess(self.runDrMingw(['-u']), 'uninstall')
@@ -228,7 +231,8 @@ def main():
                         help='whether drmingw.exe is a 32 or 64 bits executable')
     parser.add_argument('--test-drmingw',
                         help='path to test_drmingw.exe, to test JIT debugging once installed')
-    parser.add_argument('--child', help='path to test_drmingw_child.exe, for --test-drmingw')
+    parser.add_argument('--child', action='append',
+                        help='path to test_drmingw_child.exe, for --test-drmingw (repeatable)')
     parser.add_argument('drmingw', help='path to drmingw.exe')
     options = parser.parse_args()
     if options.test_drmingw and not options.child:

@@ -94,6 +94,8 @@ set (TEST_APPS_GCC_X86_DBGHELP_XFAIL
     dwarf_lto/plain_b
 )
 
+set (TEST_APPS_AEDEBUG_CHILDREN)
+
 if (TEST_APPS AND CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
     message (STATUS "Test apps: none run, as there's no CMAKE_CROSSCOMPILING_EMULATOR")
     set (TEST_APPS_DIRS)
@@ -249,6 +251,16 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
     string (JSON TEST_APPS_DRMINGW_CHILD ERROR_VARIABLE TEST_APPS_ERROR
         GET "${TEST_APPS_JSON}" helpers test_drmingw_child)
     if (NOT TEST_APPS_ERROR)
+        # Children of another architecture (i.e., x86 under an x86_64 drmingw)
+        # for test_drmingw_install to crash with drmingw registered as the
+        # AeDebug debugger of the 32-bit registry view.  Not those that need an
+        # environment, which a drmingw launched by the system wouldn't get.
+        if (TEST_APPS_CROSS_ARCH AND NOT TEST_APPS_JIT_CROSS_ARCH_XFAIL AND
+            NOT TEST_APPS_ENVIRONMENT)
+            list (APPEND TEST_APPS_AEDEBUG_CHILDREN
+                "${TEST_APPS_DIR}/${TEST_APPS_DRMINGW_CHILD}")
+        endif ()
+
         # JIT attachment (--no-ui), resuming a thread on attach (--tid), and
         # attaching by process name (--name)
         foreach (DRMINGW_MODE no-ui tid name)
