@@ -301,31 +301,78 @@ dumpStackModules(HANDLE hProcess)
 typedef BOOL (WINAPI * PFN_GETPROCESSINFORMATION)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
 
 
-// On ARM64, return addresses signed with pointer authentication (e.g., by
-// MSVC code and Windows' own DLLs) carry the signature in the bits above the
-// 47-bit user-mode address space, which DbgHelp's stack walk doesn't strip.
-static inline DWORD64
-stripPointerAuth(DWORD64 Address)
+// Not yet in MinGW's dbghelp.h
+struct StackFrameEx : STACKFRAME64
+{
+    DWORD StackFrameSize;
+    DWORD InlineFrameContext;
+};
+
+#define INLINE_FRAME_CONTEXT_IGNORE 0xFFFFFFFF
+
+
+#if defined(_M_ARM64)
+
+typedef BOOL (WINAPI *PGET_TARGET_ATTRIBUTE_VALUE64)(HANDLE, DWORD, DWORD64, DWORD64 *);
+
+typedef BOOL (WINAPI *PFN_STACKWALK2)(DWORD, HANDLE, HANDLE, StackFrameEx *, PVOID,
+                                      PREAD_PROCESS_MEMORY_ROUTINE64,
+                                      PFUNCTION_TABLE_ACCESS_ROUTINE64,
+                                      PGET_MODULE_BASE_ROUTINE64, PTRANSLATE_ADDRESS_ROUTINE64,
+                                      PGET_TARGET_ATTRIBUTE_VALUE64, DWORD);
+
+#define TARGET_ATTRIBUTE_PACMASK 0x00000001
+#define TARGET_ATTIBUTE_PACMASK_LIVETARGET 0xFFFFFFFFFFFFFFFFULL
+#define SYM_STKWALK_DEFAULT 0x00000000
+
+
+// The debuggee runs on this machine, so its pointer authentication mask is
+// ours.
+static BOOL WINAPI
+getTargetAttributeValue(HANDLE hProcess, DWORD Attribute, DWORD64 AttributeData,
+                        DWORD64 *AttributeValue)
+{
+    if (Attribute == TARGET_ATTRIBUTE_PACMASK) {
+        *AttributeValue = TARGET_ATTIBUTE_PACMASK_LIVETARGET;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+#endif
+
+
+static BOOL
+stackWalk(DWORD MachineType, HANDLE hProcess, HANDLE hThread, StackFrameEx *pStackFrame,
+          CONTEXT *pContext)
 {
 #if defined(_M_ARM64)
-    return Address & 0x00007FFFFFFFFFFFULL;
-#else
-    return Address;
+    static const PFN_STACKWALK2 pfnStackWalk2 =
+        (PFN_STACKWALK2)GetProcAddress(GetModuleHandleW(L"dbghelp"), "StackWalk2");
+    if (pfnStackWalk2) {
+        if (!pfnStackWalk2(MachineType, hProcess, hThread, pStackFrame, pContext,
+                           NULL, // ReadMemoryRoutine
+                           SymFunctionTableAccess64, SymGetModuleBase64,
+                           NULL, // TranslateAddress
+                           getTargetAttributeValue, SYM_STKWALK_DEFAULT))
+            return FALSE;
+    } else
 #endif
-}
+    if (!StackWalk64(MachineType, hProcess, hThread, pStackFrame, pContext,
+                     NULL, // ReadMemoryRoutine
+                     SymFunctionTableAccess64, SymGetModuleBase64,
+                     NULL // TranslateAddress
+                     ))
+        return FALSE;
 
+#if defined(_M_ARM64)
+    // No pointer authentication signature, above the 47-bit user-mode address
+    // space, which StackWalk2 strips and StackWalk64 doesn't.
+    assert(MachineType != IMAGE_FILE_MACHINE_ARM64 ||
+           (pStackFrame->AddrPC.Offset & 0xFFFF800000000000ULL) == 0);
+#endif
 
-static PVOID CALLBACK
-functionTableAccess(HANDLE hProcess, DWORD64 AddrBase)
-{
-    return SymFunctionTableAccess64(hProcess, stripPointerAuth(AddrBase));
-}
-
-
-static DWORD64 CALLBACK
-getModuleBase(HANDLE hProcess, DWORD64 Address)
-{
-    return SymGetModuleBase64(hProcess, stripPointerAuth(Address));
+    return TRUE;
 }
 
 
@@ -336,8 +383,10 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
 
     assert(pContext);
 
-    STACKFRAME64 StackFrame;
+    StackFrameEx StackFrame;
     ZeroMemory(&StackFrame, sizeof StackFrame);
+    StackFrame.StackFrameSize = sizeof StackFrame;
+    StackFrame.InlineFrameContext = INLINE_FRAME_CONTEXT_IGNORE;
 
 #if defined(_M_ARM64)
 
@@ -435,7 +484,7 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
     StackFrame.AddrFrame.Mode = AddrModeFlat;
 
     /*
-     * StackWalk64 modifies Context, so pass a copy.
+     * StackWalk modifies Context, so pass a copy.
      */
     CONTEXT Context = *pContext;
 
@@ -456,19 +505,8 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
         wchar_t szFileName[MAX_PATH] = {};
         DWORD dwLineNumber = 0;
 
-        if (!StackWalk64(MachineType, hProcess, hThread, &StackFrame, &Context,
-                         NULL, // ReadMemoryRoutine
-                         functionTableAccess, getModuleBase,
-                         NULL // TranslateAddress
-                         ))
+        if (!stackWalk(MachineType, hProcess, hThread, &StackFrame, &Context))
             break;
-
-#if defined(_M_ARM64)
-        if (MachineType == IMAGE_FILE_MACHINE_ARM64) {
-            StackFrame.AddrPC.Offset = stripPointerAuth(StackFrame.AddrPC.Offset);
-            Context.Pc = stripPointerAuth(Context.Pc);
-        }
-#endif
 
         if (MachineType == IMAGE_FILE_MACHINE_I386) {
             lprintf(L"%08lX %08lX %08lX %08lX", (DWORD)StackFrame.AddrPC.Offset,
