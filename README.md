@@ -60,6 +60,7 @@ The following table describes the Dr. Mingw command-line options.  All command-l
 |                | **--unattended**       | Don't show message boxes when installing or uninstalling, but report errors on stderr and through the exit code |
 | **-p** _pid_   | **--process-id=**_pid_ | Attach to the process with the given identifier |
 | **-e** _event_ | **--event=**_event_    | Signal an event after process is attached |
+| **-j** _address_ | **--jdinfo=**_address_ | Report the exception of the [`JIT_DEBUG_INFO`](https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/-jdinfo--use-jit-debug-info-) at the given (hexadecimal) address of the process, rather than waiting for the exception to be raised again.  Registered by **-i**, except under Wine, which doesn't pass it. |
 | **-b**         | **--breakpoints**      | Treat breakpoints as exceptions |
 | **-v**         | **--verbose**          | Verbose output |
 
