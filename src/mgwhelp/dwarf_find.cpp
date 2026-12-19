@@ -557,7 +557,9 @@ next_sibling(Dwarf_Debug dbg, Dwarf_Die die)
 /*
  * Finds the inlined functions in a function that hold addr, from the outermost
  * in, also through lexical blocks, and keeps the call site of the outermost
- * one that has one, which is where in the function the address is.
+ * one that has one, which is where in the function the address is.  Call sites
+ * at line 0, as of Clang's __cxx_global_var_init in the initializers it
+ * generates, are skipped for the next one in.
  */
 static void
 search_inlined(Dwarf_Debug dbg, Die die, Dwarf_Addr addr, Dwarf_Addr cu_base, func_info &info)
@@ -571,10 +573,14 @@ search_inlined(Dwarf_Debug dbg, Die die, Dwarf_Addr addr, Dwarf_Addr cu_base, fu
             Dwarf_Addr low;
             bool has_ranges = record_die(dbg, die, cu_base, ranges);
             if (ranges_contain(ranges, addr, &low)) {
+                Dwarf_Unsigned call_file = 0;
+                Dwarf_Unsigned call_line = 0;
                 if (tag == DW_TAG_inlined_subroutine && !info.has_call &&
-                    getudata(dbg, die, DW_AT_call_file, &info.call_file) &&
-                    getudata(dbg, die, DW_AT_call_line, &info.call_line)) {
+                    getudata(dbg, die, DW_AT_call_file, &call_file) &&
+                    getudata(dbg, die, DW_AT_call_line, &call_line) && call_line) {
                     info.has_call = true;
+                    info.call_file = call_file;
+                    info.call_line = call_line;
                 }
                 search_inlined(dbg, first_child(dbg, die), addr, cu_base, info);
                 return;
