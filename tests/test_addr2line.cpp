@@ -42,6 +42,50 @@ Foo(void)
 #define FOO_MANGLED "_ZN14test_addr2line3FooEv"
 
 
+#define CAT(a, b) a##b
+#define XCAT(a, b) CAT(a, b)
+#define DOUBLE(x) XCAT(x, x)
+#define ID240(c) DOUBLE(DOUBLE(DOUBLE(DOUBLE(c##_long_name_xxx))))
+#define ID960(c) DOUBLE(DOUBLE(ID240(c)))
+#define STR(x) #x
+#define XSTR(x) STR(x)
+
+namespace test_addr2line {
+
+// A mangled name of over 5000 characters.  libiberty doesn't demangle names
+// of over 1024, so it's printed mangled, but whole.
+struct ID960(A);
+struct ID960(B);
+struct ID960(C);
+struct ID960(D);
+struct ID960(E);
+struct ID960(F);
+void LongName(ID960(A) *, ID960(B) *, ID960(C) *, ID960(D) *, ID960(E) *, ID960(F) *);
+__attribute__((noinline)) void
+LongName(ID960(A) *, ID960(B) *, ID960(C) *, ID960(D) *, ID960(E) *, ID960(F) *)
+{
+}
+
+// A mangled name of under 300 characters, which demangles to over 1500, as
+// the mangled name refers back to the type rather than repeat it
+struct ID240(R);
+void RepeatedName(ID240(R) *, ID240(R) *, ID240(R) *, ID240(R) *, ID240(R) *, ID240(R) *);
+__attribute__((noinline)) void
+RepeatedName(ID240(R) *, ID240(R) *, ID240(R) *, ID240(R) *, ID240(R) *, ID240(R) *)
+{
+}
+
+} // namespace test_addr2line
+
+#define LONG_NAME_MANGLED_START "\n_ZN14test_addr2line8LongNameEPNS_960"
+#define LONG_NAME_MANGLED_END XSTR(ID960(F)) "E\n"
+#define REPEATED_NAME_PARAMETER "test_addr2line::" XSTR(ID240(R)) "*"
+#define REPEATED_NAME_DEMANGLED                                                                   \
+    "\ntest_addr2line::RepeatedName(" REPEATED_NAME_PARAMETER ", " REPEATED_NAME_PARAMETER       \
+    ", " REPEATED_NAME_PARAMETER ", " REPEATED_NAME_PARAMETER ", " REPEATED_NAME_PARAMETER     \
+    ", " REPEATED_NAME_PARAMETER ")\n"
+
+
 // Run a command, and capture its output, both stdout and stderr.
 static bool
 run(const char *szCommandLine, std::string &output, DWORD &dwExitCode)
@@ -175,6 +219,20 @@ main(int argc, char **argv)
     check(szArgs, EXIT_SUCCESS, "\ntest_addr2line::Foo()\n");
     _snprintf(szArgs, _countof(szArgs), "-e %s -f -p 0x%llx", argv[0], ullOffset);
     check(szArgs, EXIT_SUCCESS, "\n" FOO_MANGLED " at ");
+
+    // Names longer than any fixed buffer
+    unsigned long long ullLongNameOffset =
+        (UINT_PTR)&test_addr2line::LongName - (UINT_PTR)hModule;
+    _snprintf(szArgs, _countof(szArgs), "-e %s -f 0x%llx", argv[0], ullLongNameOffset);
+    check(szArgs, EXIT_SUCCESS, LONG_NAME_MANGLED_START);
+    check(szArgs, EXIT_SUCCESS, LONG_NAME_MANGLED_END);
+    _snprintf(szArgs, _countof(szArgs), "-e %s -f -C 0x%llx", argv[0], ullLongNameOffset);
+    check(szArgs, EXIT_SUCCESS, LONG_NAME_MANGLED_START);
+    check(szArgs, EXIT_SUCCESS, LONG_NAME_MANGLED_END);
+    unsigned long long ullRepeatedNameOffset =
+        (UINT_PTR)&test_addr2line::RepeatedName - (UINT_PTR)hModule;
+    _snprintf(szArgs, _countof(szArgs), "-e %s -f -C 0x%llx", argv[0], ullRepeatedNameOffset);
+    check(szArgs, EXIT_SUCCESS, REPEATED_NAME_DEMANGLED);
 
     // Source lines, with hexadecimal and decimal addresses
     _snprintf(szArgs, _countof(szArgs), "-e %s 0x%llx", argv[0], ullOffset);

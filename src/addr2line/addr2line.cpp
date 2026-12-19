@@ -27,9 +27,13 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdint.h>
 #include <inttypes.h>
 #include <wchar.h>
+
+#include <string>
+#include <vector>
 
 #include <io.h>
 #include <fcntl.h>
@@ -72,6 +76,51 @@ callback(HANDLE hProcess, ULONG ActionCode, ULONG64 CallbackData, ULONG64 UserCo
     }
 
     return FALSE;
+}
+
+
+// DbgHelp and mgwhelp truncate names to the buffer given, and names have no
+// set limit (e.g., GCC's), so retry with larger buffers while the name fills
+// the buffer.
+static const DWORD MAX_NAME_SIZE = 1 << 20;
+
+
+static bool
+getSymbolName(HANDLE hProcess, DWORD64 dwAddr, std::string &name)
+{
+    for (DWORD nSize = 512; nSize <= MAX_NAME_SIZE; nSize *= 2) {
+        std::vector<char> buffer(sizeof(SYMBOL_INFO) + nSize);
+        PSYMBOL_INFO pSymbol = (PSYMBOL_INFO)buffer.data();
+        pSymbol->SizeOfStruct = sizeof *pSymbol;
+        pSymbol->MaxNameLen = nSize;
+        DWORD64 dwDisplacement = 0;
+        if (!SymFromAddr(hProcess, dwAddr, &dwDisplacement, pSymbol)) {
+            return false;
+        }
+        size_t length = strnlen(pSymbol->Name, nSize);
+        if (length + 1 < nSize || nSize == MAX_NAME_SIZE) {
+            name.assign(pSymbol->Name, length);
+            return true;
+        }
+    }
+    return false;
+}
+
+
+static void
+undecorate(std::string &name)
+{
+    for (DWORD nSize = 512; nSize <= MAX_NAME_SIZE; nSize *= 2) {
+        std::vector<char> buffer(nSize);
+        DWORD length = UnDecorateSymbolName(name.c_str(), buffer.data(), nSize, UNDNAME_COMPLETE);
+        if (!length) {
+            return;
+        }
+        if (length + 1 < nSize || nSize == MAX_NAME_SIZE) {
+            name.assign(buffer.data(), length);
+            return;
+        }
+    }
 }
 
 
@@ -193,27 +242,11 @@ wmain(int argc, wchar_t **argv)
         UINT_PTR dwAddr = BaseOfDll + dwRelAddr;
 
         if (functions) {
-            struct {
-                SYMBOL_INFO Symbol;
-                CHAR Name[512];
-            } sym;
-            char UnDecoratedName[512];
-            const char *function = "??";
-            ZeroMemory(&sym, sizeof sym);
-            sym.Symbol.SizeOfStruct = sizeof sym.Symbol;
-            sym.Symbol.MaxNameLen = sizeof sym.Symbol.Name + sizeof sym.Name;
-            DWORD64 dwSymDisplacement = 0;
-            bRet = SymFromAddr(hProcess, dwAddr, &dwSymDisplacement, &sym.Symbol);
-            if (bRet) {
-                function = sym.Symbol.Name;
-                if (demangle) {
-                    if (UnDecorateSymbolName(sym.Symbol.Name, UnDecoratedName,
-                                             sizeof UnDecoratedName, UNDNAME_COMPLETE)) {
-                        function = UnDecoratedName;
-                    }
-                }
+            std::string function = "??";
+            if (getSymbolName(hProcess, dwAddr, function) && demangle) {
+                undecorate(function);
             }
-            fwprintf(stdout, L"%hs", function);
+            fwprintf(stdout, L"%hs", function.c_str());
             fputws(pretty ? L" at " : L"\n", stdout);
         }
 
