@@ -273,3 +273,6 @@ main(int argc, char **argv)
 
 // CASE: cxx_overload
 // CHECK_FRAME: dwarf_ns::overload dwarf_cxx.cpp@cxx_overload
+
+// CASE: static_init
+// CHECK_FRAME: _GLOBAL__sub_I_dwarf_cxx.cpp dwarf_cxx.cpp@static_init

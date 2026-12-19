@@ -28,6 +28,9 @@
  * names must be reported qualified.
  */
 
+#include <stdlib.h>
+#include <string.h>
+
 #include "dwarf_app.h"
 
 
@@ -79,6 +82,26 @@ overload(double which)
         CRASH(); // @cxx_overload
     }
 }
+
+// A static object whose constructor crashes, before main, when it's the case.
+// Optimizing, Clang inlines it into the compilation unit's initializer,
+// through __cxx_global_var_init, whose call site is at line 0.  Other builds
+// have no such call site, and name the initializer otherwise, so skip.
+struct StaticInit
+{
+    FORCE_INLINE StaticInit()
+    {
+        if (__argc > 1 && strcmp(__argv[1], "static_init") == 0) {
+#if defined(__clang__) && defined(__OPTIMIZE__)
+            CRASH();
+#else
+            exit(125);
+#endif
+        }
+    }
+};
+
+static StaticInit static_init; // @static_init
 
 } // namespace dwarf_ns
 
