@@ -80,8 +80,10 @@ callback(HANDLE hProcess, ULONG ActionCode, ULONG64 CallbackData, ULONG64 UserCo
 
 
 // DbgHelp and mgwhelp truncate names to the buffer given, and names have no
-// set limit (e.g., GCC's), so retry with larger buffers while the name fills
-// the buffer.
+// set limit (e.g., GCC's), so retry with larger buffers until the name takes
+// less than half of one.  Not merely short of the end, as Microsoft's
+// UnDecorateSymbolName stops two characters short of it, for names it copies
+// as they are.
 static const DWORD MAX_NAME_SIZE = 1 << 20;
 
 
@@ -98,7 +100,7 @@ getSymbolName(HANDLE hProcess, DWORD64 dwAddr, std::string &name)
             return false;
         }
         size_t length = strnlen(pSymbol->Name, nSize);
-        if (length + 1 < nSize || nSize == MAX_NAME_SIZE) {
+        if (length < nSize / 2 || nSize == MAX_NAME_SIZE) {
             name.assign(pSymbol->Name, length);
             return true;
         }
@@ -116,7 +118,7 @@ undecorate(std::string &name)
         if (!length) {
             return;
         }
-        if (length + 1 < nSize || nSize == MAX_NAME_SIZE) {
+        if (length < nSize / 2 || nSize == MAX_NAME_SIZE) {
             name.assign(buffer.data(), length);
             return;
         }
