@@ -18,7 +18,7 @@ Supported build targets: `mingw64` (x86_64), `mingw32` (i686), and with Clang/ll
 | `src/drmingw/` | `drmingw.exe`: the JIT debugger; registers itself to attach on crashes |
 | `src/addr2line/` | `addr2line.exe`: address-to-source-line |
 | `src/catchsegv/` | `catchsegv.exe`: runs a child process and dumps stack traces; used by the tests |
-| `thirdparty/` | libdwarf, zlib and zstd (submodules), libiberty and getoptW (in-tree) |
+| `thirdparty/` | libdwarf, zlib and zstd (submodules), and in-tree getoptW and libiberty (GCC's demangler; `thirdparty/libiberty/update.sh <gcc-version>` updates it) |
 | `tests/` | Unit tests (`test_*.cpp`), driven by CTest |
 | `tests/apps/` | Integration test apps: a separate CMake project, one fault per program |
 | `ci/` | Build and test scripts, shared by GitHub Actions and local use |

@@ -326,6 +326,11 @@ main(int argc, char **argv)
         checkUnDecorate(MANGLED_EXPORT_C, UNDNAME_NAME_ONLY, "test_mgwhelp_ns::export_c");
         checkUnDecorate(MANGLED_EXPORT_C, UNDNAME_NO_ARGUMENTS, "test_mgwhelp_ns::export_c");
 
+        // C++20 module-attached name and templated lambda
+        checkUnDecorate("_ZW3mod1fv", UNDNAME_COMPLETE, "f@mod()");
+        checkUnDecorate("_ZZ4mainENKUlTyT_E_clIiEEDaS_", UNDNAME_COMPLETE,
+                        "auto main::{lambda<typename $T0>($T0)#1}::operator()<int>(int) const");
+
         ok = SymCleanup(hProcess);
         test_line(ok, "SymCleanup()");
         if (!ok) {
