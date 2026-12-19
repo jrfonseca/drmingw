@@ -124,10 +124,8 @@ extern char *alloca ();
 # endif /* alloca */
 #endif /* HAVE_ALLOCA_H */
 
-#if 0 /* DRMINGW */
 #include "ansidecl.h"
 #include "libiberty.h"
-#endif /* DRMINGW */
 #include "demangle.h"
 #include "cp-demangle.h"
 

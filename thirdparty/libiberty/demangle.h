@@ -29,9 +29,7 @@
 #if !defined (DEMANGLE_H)
 #define DEMANGLE_H
 
-#if 0 /* DRMINGW */
 #include "libiberty.h"
-#endif /* DRMINGW */
 
 #ifdef __cplusplus
 extern "C" {
