@@ -85,7 +85,6 @@ wmain(int argc, wchar_t **argv)
     _setmode(_fileno(stderr), _O_U8TEXT);
 
     BOOL bRet;
-    DWORD dwRet;
     bool debug = false;
     wchar_t *szModule = nullptr;
     bool functions = false;
@@ -133,25 +132,16 @@ wmain(int argc, wchar_t **argv)
         return EXIT_FAILURE;
     }
 
-    // Load the module
-    HMODULE hModule = nullptr;
-#ifdef _WIN64
-    // XXX: The GetModuleFileName function does not retrieve the path for
-    // modules that were loaded using the LOAD_LIBRARY_AS_DATAFILE flag
-    hModule = LoadLibraryExW(szModule, NULL, LOAD_LIBRARY_AS_DATAFILE);
-#endif
-    if (!hModule) {
-        hModule = LoadLibraryExW(szModule, NULL, DONT_RESOLVE_DLL_REFERENCES);
-    }
-    if (!hModule) {
+    // The module isn't loaded, but given to DbgHelp with a handle to its file,
+    // which DbgHelp reads it from, and which makes it look for its PDB next to
+    // it.
+    HANDLE hFile = CreateFileW(szModule, GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, 0, nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
         fwprintf(stderr, L"error: failed to load %ls\n", szModule);
         return EXIT_FAILURE;
     }
-
-    // Handles for modules loaded with DATAFILE/IMAGE_RESOURCE flags have lower
-    // bits set
-    DWORD64 BaseOfDll = (DWORD64)(UINT_PTR)hModule;
-    BaseOfDll &= ~DWORD64(3);
 
     DWORD dwSymOptions = SymGetOptions();
 
@@ -177,9 +167,13 @@ wmain(int argc, wchar_t **argv)
         SymRegisterCallbackW64(hProcess, &callback, 0);
     }
 
-    dwRet = SymLoadModuleExW(hProcess, NULL, szModule, NULL, BaseOfDll, 0, NULL, 0);
-    if (!dwRet) {
-        fwprintf(stderr, L"warning: failed to load module symbols\n");
+    // Without a base, DbgHelp loads the module at its preferred one
+    DWORD64 BaseOfDll = SymLoadModuleExW(hProcess, hFile, szModule, NULL, 0, 0, NULL, 0);
+    if (!BaseOfDll) {
+        fwprintf(stderr, L"error: failed to load %ls\n", szModule);
+        SymCleanup(hProcess);
+        CloseHandle(hFile);
+        return EXIT_FAILURE;
     }
 
     if (!GetModuleHandleW(L"symsrv.dll")) {
@@ -240,7 +234,7 @@ wmain(int argc, wchar_t **argv)
     SymCleanup(hProcess);
 
 
-    FreeLibrary(hModule);
+    CloseHandle(hFile);
 
 
     return 0;
