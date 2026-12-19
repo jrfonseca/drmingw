@@ -26,6 +26,8 @@ do
 	curl -fsSL -o "$tmp/${path##*/}" "$url/$path"
 done
 
-echo "gcc-$version" > "$tmp/VERSION"
+# Not VERSION, which <version> finds on case-insensitive file systems, as
+# this directory is on the include path
+echo "gcc-$version" > "$tmp/VERSION.txt"
 
 mv "$tmp"/* "$dir"/
