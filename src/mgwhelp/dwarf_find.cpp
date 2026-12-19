@@ -594,43 +594,94 @@ search_inlined(Dwarf_Debug dbg, Die die, Dwarf_Addr addr, Dwarf_Addr cu_base, fu
 }
 
 /*
- * Finds the function that holds addr, searching all DIEs, as functions may be
- * inside namespaces, classes, or other functions.
+ * Indexes the address ranges of the functions in a compilation unit, searching
+ * all DIEs, as functions may be inside namespaces, classes, or other functions.
  */
-static bool
-search_func(Dwarf_Debug dbg, Die die, Dwarf_Addr addr, Dwarf_Addr cu_base, func_info &info)
+static void
+index_funcs(Dwarf_Debug dbg, Die die, Dwarf_Addr cu_base, std::vector<dwarf_func> &funcs)
 {
     Error error(dbg);
     while (die) {
         Dwarf_Half tag = 0;
         if (dwarf_tag(die, &tag, error) == DW_DLV_OK && tag == DW_TAG_subprogram) {
             std::vector<dwarf_range> ranges;
+            Dwarf_Off die_offset = 0;
             if (record_die(dbg, die, cu_base, ranges) &&
-                ranges_contain(ranges, addr, &info.low)) {
-                dwarf_dieoffset(die, &info.die_offset, error);
-                search_inlined(dbg, first_child(dbg, die), addr, cu_base, info);
-                return true;
+                dwarf_dieoffset(die, &die_offset, error) == DW_DLV_OK) {
+                for (const dwarf_range &range : ranges) {
+                    funcs.push_back({range.low, range.high, die_offset});
+                }
             }
         }
 
-        if (search_func(dbg, first_child(dbg, die), addr, cu_base, info)) {
-            return true;
-        }
+        index_funcs(dbg, first_child(dbg, die), cu_base, funcs);
 
         die = next_sibling(dbg, die);
     }
-    return false;
 }
 
-static bool
-search_func_in_cu(Dwarf_Debug dbg, const dwarf_cu &cu, Dwarf_Addr addr, func_info &info)
+/*
+ * The functions' index, built once per compilation unit, rather than searching
+ * all its DIEs on each lookup, which took a quarter of a second in a unit of
+ * 5 MB.
+ */
+static void
+load_funcs(Dwarf_Debug dbg, dwarf_cu &cu)
 {
+    if (cu.funcs_loaded) {
+        return;
+    }
+    cu.funcs.clear();
+    cu.funcs_max_high.clear();
+
     Error error(dbg);
     Die cu_die;
-    if (dwarf_offdie_b(dbg, cu.die_offset, TRUE, cu_die.out(), error) != DW_DLV_OK) {
+    if (dwarf_offdie_b(dbg, cu.die_offset, TRUE, cu_die.out(), error) == DW_DLV_OK) {
+        index_funcs(dbg, first_child(dbg, cu_die), cu.base, cu.funcs);
+    }
+    std::sort(cu.funcs.begin(), cu.funcs.end(),
+              [](const dwarf_func &a, const dwarf_func &b) { return a.low < b.low; });
+    Dwarf_Addr max_high = 0;
+    for (const dwarf_func &func : cu.funcs) {
+        max_high = std::max(max_high, func.high);
+        cu.funcs_max_high.push_back(max_high);
+    }
+    cu.funcs_loaded = true;
+}
+
+/*
+ * Finds the function that holds addr.  Functions may hold others, which are
+ * inside them in the DIE tree, and so at higher offsets, and the outermost one
+ * is taken.
+ */
+static bool
+search_func_in_cu(Dwarf_Debug dbg, dwarf_cu &cu, Dwarf_Addr addr, func_info &info)
+{
+    load_funcs(dbg, cu);
+
+    auto it = std::upper_bound(
+        cu.funcs.begin(), cu.funcs.end(), addr,
+        [](Dwarf_Addr addr, const dwarf_func &func) { return addr < func.low; });
+    const dwarf_func *found = nullptr;
+    for (size_t i = it - cu.funcs.begin(); i > 0 && cu.funcs_max_high[i - 1] > addr; --i) {
+        const dwarf_func &func = cu.funcs[i - 1];
+        if (addr < func.high && (!found || func.die_offset < found->die_offset)) {
+            found = &func;
+        }
+    }
+    if (!found) {
         return false;
     }
-    return search_func(dbg, first_child(dbg, cu_die), addr, cu.base, info);
+
+    info.die_offset = found->die_offset;
+    info.low = found->low;
+
+    Error error(dbg);
+    Die die;
+    if (dwarf_offdie_b(dbg, found->die_offset, TRUE, die.out(), error) == DW_DLV_OK) {
+        search_inlined(dbg, first_child(dbg, die), addr, cu.base, info);
+    }
+    return true;
 }
 
 

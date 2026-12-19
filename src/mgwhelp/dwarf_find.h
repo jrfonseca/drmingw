@@ -58,6 +58,14 @@ struct dwarf_line_span {
     Dwarf_Unsigned file;
 };
 
+// An address range of a function, which is an instance of the subprogram DIE
+// at die_offset
+struct dwarf_func {
+    Dwarf_Addr low;
+    Dwarf_Addr high;
+    Dwarf_Off die_offset;
+};
+
 struct dwarf_cu {
     Dwarf_Off die_offset = 0;
     Dwarf_Addr base = 0;
@@ -68,6 +76,11 @@ struct dwarf_cu {
     Dwarf_Unsigned line_version = 0;
     std::vector<dwarf_line_span> lines;
     std::vector<std::string> files;
+
+    // Sorted by low, with the highest high up to each
+    bool funcs_loaded = false;
+    std::vector<dwarf_func> funcs;
+    std::vector<Dwarf_Addr> funcs_max_high;
 };
 
 struct dwarf_module {
