@@ -116,6 +116,7 @@ GetSymFromAddr(HANDLE hProcess,
         if ((dwOptions & SYMOPT_UNDNAME) ||
             UnDecorateSymbolName(pSymbol->Name, lpSymName, nSize, UNDNAME_NAME_ONLY) == 0) {
             strncpy(lpSymName, pSymbol->Name, nSize);
+            lpSymName[nSize - 1] = '\0';
         }
         if (lpdwDisplacement) {
             *lpdwDisplacement = dwDisplacement;

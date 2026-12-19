@@ -24,7 +24,10 @@
 #include <stdio.h>
 #include <malloc.h>
 
+#include <algorithm>
 #include <new>
+#include <string>
+#include <vector>
 
 #include <windows.h>
 #include <psapi.h>
@@ -37,6 +40,48 @@
 #include "dwarf_find.h"
 
 #include "demangle.h"
+
+
+static std::wstring
+to_wide(UINT CodePage, const char *s)
+{
+    size_t len = MultiByteToWideChar(CodePage, 0, s, -1, nullptr, 0);
+    std::wstring w(len, L'\0');
+    if (!w.empty()) {
+        MultiByteToWideChar(CodePage, 0, s, -1, &w[0], (int)w.size());
+        w.pop_back();
+    }
+    return w;
+}
+
+
+static std::string
+from_wide(UINT CodePage, const wchar_t *w)
+{
+    size_t len = WideCharToMultiByte(CodePage, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    std::string s(len, '\0');
+    if (!s.empty()) {
+        WideCharToMultiByte(CodePage, 0, w, -1, &s[0], (int)s.size(), nullptr, nullptr);
+        s.pop_back();
+    }
+    return s;
+}
+
+
+// Copy a string into a buffer of Size characters, truncating it if need be,
+// as DbgHelp does, and return the length copied
+template <typename Char>
+static DWORD
+copy_truncated(Char *Buffer, DWORD Size, const std::basic_string<Char> &String)
+{
+    if (!Size) {
+        return 0;
+    }
+    DWORD Length = (DWORD)std::min<size_t>(String.size(), Size - 1);
+    std::copy_n(String.data(), Length, Buffer);
+    Buffer[Length] = 0;
+    return Length;
+}
 
 
 struct mgwhelp_module {
@@ -89,8 +134,7 @@ GetModuleBase(HANDLE hProcess, DWORD64 dwAddress);
 [[maybe_unused]] static BOOL
 pe_find_symbol(struct mgwhelp_module *module,
                DWORD64 Addr,
-               ULONG MaxSymbolNameLen,
-               LPSTR pSymbolName,
+               std::string &SymbolNameOut,
                PDWORD64 pDisplacement)
 {
     PBYTE lpFileBase = module->lpFileBase;
@@ -171,7 +215,7 @@ pe_find_symbol(struct mgwhelp_module *module,
             if (SymbolAddr <= Addr && SymbolName[0] != '.') {
                 DWORD64 SymbolDisp = Addr - SymbolAddr;
                 if (SymbolDisp < Displacement) {
-                    strncpy(pSymbolName, SymbolName, MaxSymbolNameLen);
+                    SymbolNameOut = SymbolName;
 
                     bRet = TRUE;
 
@@ -226,8 +270,7 @@ pe_rva_to_ptr(struct mgwhelp_module *module, PIMAGE_NT_HEADERS pNtHeaders, DWORD
 static BOOL
 pe_find_export(struct mgwhelp_module *module,
                DWORD64 Addr,
-               ULONG MaxSymbolNameLen,
-               LPSTR pSymbolName,
+               std::string &SymbolName,
                PDWORD64 pDisplacement)
 {
     PBYTE lpFileBase = module->lpFileBase;
@@ -310,12 +353,7 @@ pe_find_export(struct mgwhelp_module *module,
         return FALSE;
     }
     SIZE_T MaxLen = module->lpFileBase + module->nFileSize - (PBYTE)pName;
-    if (MaxLen > MaxSymbolNameLen - 1) {
-        MaxLen = MaxSymbolNameLen - 1;
-    }
-    SIZE_T Len = strnlen(pName, MaxLen);
-    memcpy(pSymbolName, pName, Len);
-    pSymbolName[Len] = '\0';
+    SymbolName.assign(pName, strnlen(pName, MaxLen));
 
     if (pDisplacement) {
         *pDisplacement = Displacement;
@@ -682,10 +720,11 @@ demangle(const char *mangled, DWORD Flags)
 BOOL WINAPI
 MgwSymFromAddr(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL_INFO Symbol)
 {
-    char buffer[1024] = {};
-    PSYMBOL_INFOW SymbolW = (PSYMBOL_INFOW)buffer;
+    // A name of MaxNameLen bytes has at most as many characters
+    std::vector<char> buffer(sizeof(SYMBOL_INFOW) + Symbol->MaxNameLen * sizeof(WCHAR));
+    PSYMBOL_INFOW SymbolW = (PSYMBOL_INFOW)buffer.data();
     SymbolW->SizeOfStruct = sizeof *SymbolW;
-    SymbolW->MaxNameLen = ((sizeof(buffer) - sizeof *SymbolW) / sizeof(WCHAR)) - 1;
+    SymbolW->MaxNameLen = Symbol->MaxNameLen;
     if (MgwSymFromAddrW(hProcess, Address, Displacement, SymbolW)) {
         // Propagate the other fields, e.g. Flags, which lets callers detect
         // symbols that were merely derived from DLL exports
@@ -698,9 +737,8 @@ MgwSymFromAddr(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL_
         Symbol->Register = SymbolW->Register;
         Symbol->Scope = SymbolW->Scope;
         Symbol->Tag = SymbolW->Tag;
-        WideCharToMultiByte(CP_ACP, 0, SymbolW->Name, -1, Symbol->Name, Symbol->MaxNameLen, nullptr,
-                            nullptr);
-        Symbol->NameLen = strnlen(Symbol->Name, Symbol->MaxNameLen);
+        Symbol->NameLen =
+            copy_truncated(Symbol->Name, Symbol->MaxNameLen, from_wide(CP_ACP, SymbolW->Name));
         return TRUE;
     } else {
         return FALSE;
@@ -741,18 +779,13 @@ MgwUnDecorateSymbolName(PCSTR DecoratedName,
                         DWORD UndecoratedLength,
                         DWORD Flags)
 {
-    wchar_t DecoratedNameW[1024];
-    wchar_t UnDecoratedNameW[1024];
-
-    MultiByteToWideChar(CP_ACP, 0, DecoratedName, -1, DecoratedNameW, _countof(DecoratedNameW));
-    if (!MgwUnDecorateSymbolNameW(DecoratedNameW, UnDecoratedNameW, _countof(UnDecoratedNameW),
-                                  Flags)) {
+    std::vector<wchar_t> UnDecoratedNameW(UndecoratedLength);
+    if (!MgwUnDecorateSymbolNameW(to_wide(CP_ACP, DecoratedName).c_str(), UnDecoratedNameW.data(),
+                                  UndecoratedLength, Flags)) {
         return 0;
     }
-    // Like UnDecorateSymbolName, don't count the terminating null character
-    int len = WideCharToMultiByte(CP_ACP, 0, UnDecoratedNameW, -1, UnDecoratedName,
-                                  UndecoratedLength, nullptr, nullptr);
-    return len ? len - 1 : 0;
+    return copy_truncated(UnDecoratedName, UndecoratedLength,
+                          from_wide(CP_ACP, UnDecoratedNameW.data()));
 }
 
 
@@ -812,7 +845,7 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
                 }
             }
             Symbol->NameLen =
-                MultiByteToWideChar(CP_UTF8, 0, name, -1, Symbol->Name, Symbol->MaxNameLen);
+                copy_truncated(Symbol->Name, Symbol->MaxNameLen, to_wide(CP_UTF8, name));
             if (name != info.functionname.c_str()) {
                 free((void *)name);
             }
@@ -824,18 +857,18 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
     }
 
     if (module && module->lpFileBase) {
-        char symbol_name[1024];
-        if (pe_find_symbol(module, Offset, _countof(symbol_name), symbol_name, Displacement)) {
-            const char *name = symbol_name;
+        std::string symbol_name;
+        if (pe_find_symbol(module, Offset, symbol_name, Displacement)) {
+            const char *name = symbol_name.c_str();
             if (dwOptions & SYMOPT_UNDNAME) {
-                char *output_buffer = demangle(symbol_name, UNDNAME_NAME_ONLY);
+                char *output_buffer = demangle(name, UNDNAME_NAME_ONLY);
                 if (output_buffer) {
                     name = output_buffer;
                 }
             }
             Symbol->NameLen =
-                MultiByteToWideChar(CP_ACP, 0, name, -1, Symbol->Name, Symbol->MaxNameLen);
-            if (name != symbol_name) {
+                copy_truncated(Symbol->Name, Symbol->MaxNameLen, to_wide(CP_ACP, name));
+            if (name != symbol_name.c_str()) {
                 free((void *)name);
             }
             return TRUE;
@@ -851,20 +884,19 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
     }
 
     if (module && module->lpFileBase) {
-        char symbol_name[1024];
+        std::string symbol_name;
         DWORD64 ExportDisplacement = 0;
-        if (pe_find_export(module, Offset, _countof(symbol_name), symbol_name,
-                           &ExportDisplacement)) {
-            const char *name = symbol_name;
+        if (pe_find_export(module, Offset, symbol_name, &ExportDisplacement)) {
+            const char *name = symbol_name.c_str();
             if (dwOptions & SYMOPT_UNDNAME) {
-                char *output_buffer = demangle(symbol_name, UNDNAME_NAME_ONLY);
+                char *output_buffer = demangle(name, UNDNAME_NAME_ONLY);
                 if (output_buffer) {
                     name = output_buffer;
                 }
             }
             Symbol->NameLen =
-                MultiByteToWideChar(CP_ACP, 0, name, -1, Symbol->Name, Symbol->MaxNameLen);
-            if (name != symbol_name) {
+                copy_truncated(Symbol->Name, Symbol->MaxNameLen, to_wide(CP_ACP, name));
+            if (name != symbol_name.c_str()) {
                 free((void *)name);
             }
             // Let callers tell apart symbols merely derived from DLL exports
@@ -922,18 +954,12 @@ MgwUnDecorateSymbolNameW(PCWSTR DecoratedName,
 {
     assert(DecoratedName != NULL);
 
-    char DecoratedNameA[1024];
-
-    WideCharToMultiByte(CP_UTF8, 0, DecoratedName, -1, DecoratedNameA, sizeof(DecoratedNameA),
-                        nullptr, nullptr);
-
-    char *output_buffer = demangle(DecoratedNameA, Flags);
+    char *output_buffer = demangle(from_wide(CP_UTF8, DecoratedName).c_str(), Flags);
     if (output_buffer) {
-        int len =
-            MultiByteToWideChar(CP_UTF8, 0, output_buffer, -1, UnDecoratedName, UndecoratedLength);
+        DWORD len =
+            copy_truncated(UnDecoratedName, UndecoratedLength, to_wide(CP_UTF8, output_buffer));
         free(output_buffer);
-        // Like UnDecorateSymbolNameW, don't count the terminating null character
-        return len ? len - 1 : 0;
+        return len;
     }
 
     return UnDecorateSymbolNameW(DecoratedName, UnDecoratedName, UndecoratedLength, Flags);
