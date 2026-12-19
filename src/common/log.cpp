@@ -87,7 +87,7 @@ static BOOL
 dumpSourceCode(LPCWSTR lpFileName, DWORD dwLineNumber);
 
 
-#define MAX_SYM_NAME_SIZE 512
+#define MAX_SYM_NAME_SIZE 1024
 
 
 static void
