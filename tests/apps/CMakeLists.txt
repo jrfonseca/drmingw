@@ -403,6 +403,12 @@ if (MINGW AND NOT APPS_PDB)
         add_dwarf_app (_fixed -Wl,--disable-dynamicbase -Wl,--image-base,0x10000000
             -DDWARF_IMAGE_BASE=0x10000000 -DDWARF_RELOCATED=0)
     endif ()
+    # A compilation unit before the others whose abbreviation has an attribute
+    # twice, as GCC 7 emits.  -g0 stops the assembler from describing the
+    # file with debug information of its own.
+    enable_language (ASM)
+    set_source_files_properties (dwarf_dup_attr.S PROPERTIES COMPILE_OPTIONS -g0)
+    add_test_executable (dwarf_dup_attr dwarf_dup_attr.S ${DWARF_SOURCES})
     if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
         # Macro information, which Clang doesn't emit for PE targets
         add_dwarf_app (_g3 -g3)
