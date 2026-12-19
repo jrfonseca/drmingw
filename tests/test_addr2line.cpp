@@ -42,16 +42,15 @@ Foo(void)
 #define FOO_MANGLED "_ZN14test_addr2line3FooEv"
 
 
-// Run addr2line.exe with the given arguments, and capture its output, both
-// stdout and stderr.
+// Run a command, and capture its output, both stdout and stderr.
 static bool
-run(const char *szArgs, std::string &output, DWORD &dwExitCode)
+run(const char *szCommandLine, std::string &output, DWORD &dwExitCode)
 {
     output.clear();
     dwExitCode = (DWORD)-1;
 
     char szCommand[1024];
-    _snprintf(szCommand, _countof(szCommand), "addr2line.exe %s", szArgs);
+    _snprintf(szCommand, _countof(szCommand), "%s", szCommandLine);
     szCommand[_countof(szCommand) - 1] = '\0';
 
     SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
@@ -100,9 +99,13 @@ run(const char *szArgs, std::string &output, DWORD &dwExitCode)
 static void
 check(const char *szArgs, DWORD dwExpectedExitCode, const char *szExpected)
 {
+    char szCommand[1024];
+    _snprintf(szCommand, _countof(szCommand), "addr2line.exe %s", szArgs);
+    szCommand[_countof(szCommand) - 1] = '\0';
+
     std::string output;
     DWORD dwExitCode;
-    if (!run(szArgs, output, dwExitCode)) {
+    if (!run(szCommand, output, dwExitCode)) {
         return;
     }
 
@@ -121,9 +124,43 @@ check(const char *szArgs, DWORD dwExpectedExitCode, const char *szExpected)
 }
 
 
+// Look up an address in main of test_addr2line_app.exe, from an app build,
+// which prints it.  Not from the app's directory, so that DbgHelp must find a
+// PDB next to the app by itself.
+static void
+check_app(const char *szApp)
+{
+    char szCommand[1024];
+    _snprintf(szCommand, _countof(szCommand), "\"%s\"", szApp);
+    szCommand[_countof(szCommand) - 1] = '\0';
+
+    std::string output;
+    DWORD dwExitCode;
+    if (!run(szCommand, output, dwExitCode)) {
+        return;
+    }
+    unsigned long long ullOffset = strtoull(output.c_str(), nullptr, 16);
+    bool ok = dwExitCode == 0 && ullOffset != 0;
+    test_line(ok, "%s prints an offset", szApp);
+    if (!ok) {
+        return;
+    }
+
+    char szArgs[1024];
+    _snprintf(szArgs, _countof(szArgs), "-e \"%s\" -f 0x%llx", szApp, ullOffset);
+    check(szArgs, EXIT_SUCCESS, "\nmain\n");
+    check(szArgs, EXIT_SUCCESS, "test_addr2line_app.c:");
+}
+
+
 int
 main(int argc, char **argv)
 {
+    if (argc > 1) {
+        check_app(argv[1]);
+        test_exit();
+    }
+
     HMODULE hModule = GetModuleHandleA(NULL);
     assert(hModule != NULL);
 

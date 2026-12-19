@@ -126,7 +126,7 @@ The apps in `tests/apps/` are built separately and tested by the main build:
 1. Build them into `build/apps/<name>`. The `ci/*.sh` scripts use `gcc-<major>-<arch>-linux` (GCC) and `clang-<major>-<arch>-linux` (Clang; also `clang-pdb-<major>-<arch>-linux`, see below), and each build writes an `apps.json` manifest.
 2. The main build takes them through `TEST_APPS` (a CMake list). The scripts collect every directory that has an `apps.json`.
 3. Each app runs through catchsegv as a test named `apps/<build>/<app>`, labelled `apps`. Builds the debugger can't handle (e.g., x86_64 apps for a 32-bit catchsegv) are skipped, so it's safe to pass all of them.
-4. Tests that look inside the debuggee (minidumps, modal dialogs, child processes, JIT attachment) run against each app build's helpers, as `apps/<build>/test_catchsegv_<name>` and `apps/<build>/test_drmingw`. Debugger-only and UI tests use the main project's own helpers.
+4. Tests that look inside the debuggee (minidumps, modal dialogs, child processes, JIT attachment) run against each app build's helpers, as `apps/<build>/test_catchsegv_<name>` and `apps/<build>/test_drmingw`. So does `apps/<build>/test_addr2line`, which looks up an address in `test_addr2line_app`, with its DWARF or PDB. Debugger-only and UI tests use the main project's own helpers.
 
 Manual form:
 

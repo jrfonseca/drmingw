@@ -253,9 +253,11 @@ set_target_properties (unicode PROPERTIES OUTPUT_NAME "unicØde")
 # Debuggees for the main project's tests, which drive them themselves, rather
 # than run them as test apps.  The main project builds them too.
 set (HELPERS
+    test_addr2line_app
     test_catchsegv_app
     test_drmingw_child
 )
+add_executable (test_addr2line_app test_addr2line_app.c)
 add_executable (test_catchsegv_app test_catchsegv_app.cpp)
 add_executable (test_drmingw_child test_drmingw_child.cpp)
 target_link_libraries (test_drmingw_child PRIVATE shell32)

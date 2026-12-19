@@ -248,6 +248,19 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
         endforeach ()
     endif ()
 
+    string (JSON TEST_APPS_ADDR2LINE_APP ERROR_VARIABLE TEST_APPS_ERROR
+        GET "${TEST_APPS_JSON}" helpers test_addr2line_app)
+    if (NOT TEST_APPS_ERROR)
+        set (TEST_NAME "apps/${TEST_APPS_BUILD}/test_addr2line")
+        add_test (
+            NAME ${TEST_NAME}
+            COMMAND test_addr2line "${TEST_APPS_DIR}/${TEST_APPS_ADDR2LINE_APP}"
+            WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+        )
+        set_tests_properties (${TEST_NAME} PROPERTIES LABELS apps)
+        list (APPEND TEST_APPS_BUILD_TESTS ${TEST_NAME})
+    endif ()
+
     string (JSON TEST_APPS_DRMINGW_CHILD ERROR_VARIABLE TEST_APPS_ERROR
         GET "${TEST_APPS_JSON}" helpers test_drmingw_child)
     if (NOT TEST_APPS_ERROR)
