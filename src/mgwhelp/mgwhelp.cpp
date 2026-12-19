@@ -50,6 +50,11 @@ struct mgwhelp_module {
     SIZE_T nFileSize;
 
     DWORD64 image_base_vma;
+    DWORD SizeOfImage;
+
+    // Loaded at a base DbgHelp chose, where the process' memory doesn't hold
+    // the module
+    bool Unmapped;
 
     dwarf_module dwarf;
 };
@@ -383,6 +388,11 @@ mgwhelp_module_create(struct mgwhelp_process *process, HANDLE hFile, PCWSTR Imag
 #endif
 
     module->image_base_vma = PEGetImageBase(module->lpFileBase);
+    // At the same offset in PE32 and PE32+ optional headers
+    module->SizeOfImage =
+        ((PIMAGE_NT_HEADERS)(module->lpFileBase +
+                             ((PIMAGE_DOS_HEADER)module->lpFileBase)->e_lfanew))
+            ->OptionalHeader.SizeOfImage;
 
     error = 0;
     mgwhelp_dwarf_pe_init(hFile, module->LoadedImageName, 0, 0, &module->dwarf.dbg, &error);
@@ -466,19 +476,35 @@ mgwhelp_process_lookup(HANDLE hProcess)
 
 
 static struct mgwhelp_module *
+mgwhelp_find_unmapped_module(HANDLE hProcess, DWORD64 Address)
+{
+    struct mgwhelp_process *process = mgwhelp_process_lookup(hProcess);
+    if (process) {
+        for (struct mgwhelp_module *module = process->modules; module; module = module->next) {
+            if (module->Unmapped && Address >= module->Base &&
+                Address - module->Base < module->SizeOfImage) {
+                return module;
+            }
+        }
+    }
+    return NULL;
+}
+
+
+static struct mgwhelp_module *
 mgwhelp_find_module(HANDLE hProcess, DWORD64 Address, PDWORD64 pOffset)
 {
-    DWORD64 Base;
-    struct mgwhelp_module *module;
-
-    Base = GetModuleBase(hProcess, Address);
-    if (!Base) {
-        return NULL;
-    }
-
-    module = mgwhelp_module_lookup(hProcess, 0, NULL, Base);
+    struct mgwhelp_module *module = mgwhelp_find_unmapped_module(hProcess, Address);
     if (!module) {
-        return NULL;
+        DWORD64 Base = GetModuleBase(hProcess, Address);
+        if (!Base) {
+            return NULL;
+        }
+
+        module = mgwhelp_module_lookup(hProcess, 0, NULL, Base);
+        if (!module) {
+            return NULL;
+        }
     }
 
     *pOffset = module->image_base_vma + Address - (DWORD64)module->Base;
@@ -539,6 +565,22 @@ MgwSymSetOptions(DWORD SymOptions)
 }
 
 
+// Without a base, DbgHelp picks one, which SymLoadModuleEx returns
+static void
+mgwhelp_module_loaded(HANDLE hProcess, HANDLE hFile, PCWSTR ImageName, DWORD64 BaseOfDll,
+                      DWORD64 dwRet)
+{
+    if (BaseOfDll) {
+        mgwhelp_module_lookup(hProcess, hFile, ImageName, BaseOfDll);
+    } else if (dwRet) {
+        struct mgwhelp_module *module = mgwhelp_module_lookup(hProcess, hFile, ImageName, dwRet);
+        if (module) {
+            module->Unmapped = true;
+        }
+    }
+}
+
+
 DWORD64 WINAPI
 MgwSymLoadModuleEx(HANDLE hProcess,
                    HANDLE hFile,
@@ -554,15 +596,13 @@ MgwSymLoadModuleEx(HANDLE hProcess,
     dwRet =
         SymLoadModuleEx(hProcess, hFile, ImageName, ModuleName, BaseOfDll, DllSize, Data, Flags);
 
-    if (BaseOfDll) {
-        wchar_t ImageNameBuf[MAX_PATH];
-        PCWSTR ImageNameW = nullptr;
-        if (ImageName) {
-            MultiByteToWideChar(CP_ACP, 0, ImageName, -1, ImageNameBuf, _countof(ImageNameBuf));
-            ImageNameW = ImageNameBuf;
-        }
-        mgwhelp_module_lookup(hProcess, hFile, ImageNameW, BaseOfDll);
+    wchar_t ImageNameBuf[MAX_PATH];
+    PCWSTR ImageNameW = nullptr;
+    if (ImageName) {
+        MultiByteToWideChar(CP_ACP, 0, ImageName, -1, ImageNameBuf, _countof(ImageNameBuf));
+        ImageNameW = ImageNameBuf;
     }
+    mgwhelp_module_loaded(hProcess, hFile, ImageNameW, BaseOfDll, dwRet);
 
     return dwRet;
 }
@@ -583,9 +623,7 @@ MgwSymLoadModuleExW(HANDLE hProcess,
     dwRet =
         SymLoadModuleExW(hProcess, hFile, ImageName, ModuleName, BaseOfDll, DllSize, Data, Flags);
 
-    if (BaseOfDll) {
-        mgwhelp_module_lookup(hProcess, hFile, ImageName, BaseOfDll);
-    }
+    mgwhelp_module_loaded(hProcess, hFile, ImageName, BaseOfDll, dwRet);
 
     return dwRet;
 }
