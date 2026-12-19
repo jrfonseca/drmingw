@@ -297,6 +297,11 @@ mgwhelp_dwarf_pe_init(HANDLE hFile,
         intfc->ai_object = pe_obj;
         intfc->ai_methods = &pe_methods;
 
+        // GCC 7 emits abbreviations with DW_AT_object_pointer twice, which
+        // libdwarf otherwise rejects, losing all the DWARF.  The check guards
+        // against crafted binaries, which aren't a concern here.
+        dwarf_library_allow_dup_attr(TRUE);
+
         res = dwarf_object_init_b(intfc, errhand, errarg, DW_GROUPNUMBER_ANY, ret_dbg, error);
         if (res == DW_DLV_OK) {
             return res;
