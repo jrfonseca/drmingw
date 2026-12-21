@@ -434,6 +434,20 @@ endif ()
 
 
 #
+# Stack walks without frame pointers
+#
+
+if (MINGW)
+    # Without debug information either, but with the symbol table, for names
+    set (UNWIND_NOFP_FLAGS -O2 -fomit-frame-pointer -fno-optimize-sibling-calls
+        -fasynchronous-unwind-tables -g0)
+    add_test_executable (unwind_nofp unwind_nofp.c)
+    target_compile_options (unwind_nofp PRIVATE ${UNWIND_NOFP_FLAGS})
+    target_link_options (unwind_nofp PRIVATE -Wl,-S)
+endif ()
+
+
+#
 # Write a manifest describing these apps, which the main project reads (see
 # tests/apps.cmake) to run each app as a test.  Paths are relative (sources to
 # this directory, executables to the build directory), so that the build can
