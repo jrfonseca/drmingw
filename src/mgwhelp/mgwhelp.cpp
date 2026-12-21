@@ -447,6 +447,15 @@ mgwhelp_module_create(struct mgwhelp_process *process, HANDLE hFile, PCWSTR Imag
 
     error = 0;
     mgwhelp_dwarf_pe_init(hFile, module->LoadedImageName, 0, 0, &module->dwarf.dbg, &error);
+    if (module->dwarf.dbg) {
+        // Whatever its section's name, e.g., .zdebug_info when compressed
+        Dwarf_Unsigned debug_info_size = 0;
+        dwarf_get_section_max_offsets_d(module->dwarf.dbg, &debug_info_size, nullptr, nullptr,
+                                        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                        nullptr, nullptr, nullptr, nullptr, nullptr);
+        module->dwarf.has_debug_info = debug_info_size != 0;
+    }
 
     if (bOwnFile) {
         CloseHandle(hFile);
@@ -970,7 +979,8 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
     // resorts to the nearest preceding export by itself, but Wine's doesn't.
     // Modules with DWARF are mgwhelp's alone, lest Wine's DbgHelp, which reads
     // DWARF too, hide where mgwhelp fails.
-    if (!(module && module->dwarf.dbg) && SymFromAddrW(hProcess, Address, Displacement, Symbol)) {
+    if (!(module && module->dwarf.has_debug_info) &&
+        SymFromAddrW(hProcess, Address, Displacement, Symbol)) {
         return TRUE;
     }
 
@@ -998,7 +1008,7 @@ MgwSymGetLineFromAddrW64(HANDLE hProcess,
     DWORD64 Offset;
     mgwhelp_module *module = mgwhelp_find_module(hProcess, dwAddr, &Offset);
 
-    if (module && module->dwarf.dbg) {
+    if (module && module->dwarf.has_debug_info) {
         struct dwarf_line_info info = {};
         if (dwarf_find_line(&module->dwarf, Offset, &info)) {
             static wchar_t buf[1024];

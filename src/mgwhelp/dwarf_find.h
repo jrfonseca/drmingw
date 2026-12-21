@@ -88,6 +88,10 @@ struct dwarf_cu {
 struct dwarf_module {
     Dwarf_Debug dbg = nullptr;
 
+    // Whether there is debug information, rather than only call frame
+    // information (e.g., .eh_frame alone, in a module with a PDB)
+    bool has_debug_info = false;
+
     bool cus_loaded = false;
     std::vector<dwarf_cu> cus;
 };
