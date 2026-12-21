@@ -181,14 +181,26 @@ pe_find_symbol(struct mgwhelp_module *module,
 
     DWORD64 Displacement = ~(DWORD64)0;
     BOOL bRet = FALSE;
+    BOOL bFunction = FALSE;
 
     DWORD i;
     for (i = 0; i < pNtHeaders->FileHeader.NumberOfSymbols; ++i) {
         PIMAGE_SYMBOL pSymbol = &pSymbolTable[i];
 
-        if (ISFCN(pSymbol->Type)) {
+        // Assemblers mark only the functions declared with .def as such, so
+        // also take other symbols in code sections, such as libgcc's
+        // __chkstk_ms, unless a function is at the same address.
+        SHORT SectionNumber = pSymbol->SectionNumber;
+        BOOL bIsFunction = ISFCN(pSymbol->Type);
+        BOOL bIsCode = !bIsFunction && pSymbol->Type == IMAGE_SYM_TYPE_NULL &&
+                       SectionNumber > 0 &&
+                       SectionNumber <= pNtHeaders->FileHeader.NumberOfSections &&
+                       (Sections[SectionNumber - 1].Characteristics & IMAGE_SCN_CNT_CODE) &&
+                       (pSymbol->StorageClass == IMAGE_SYM_CLASS_EXTERNAL ||
+                        pSymbol->StorageClass == IMAGE_SYM_CLASS_STATIC);
+
+        if (bIsFunction || bIsCode) {
             DWORD64 SymbolAddr = pSymbol->Value;
-            SHORT SectionNumber = pSymbol->SectionNumber;
             if (SectionNumber > 0) {
                 PIMAGE_SECTION_HEADER pSection = Sections + SectionNumber - 1;
                 SymbolAddr += ImageBase + pSection->VirtualAddress;
@@ -214,14 +226,16 @@ pe_find_symbol(struct mgwhelp_module *module,
 
             if (SymbolAddr <= Addr && SymbolName[0] != '.') {
                 DWORD64 SymbolDisp = Addr - SymbolAddr;
-                if (SymbolDisp < Displacement) {
+                if (SymbolDisp < Displacement ||
+                    (SymbolDisp == Displacement && bIsFunction && !bFunction)) {
                     SymbolNameOut = SymbolName;
 
                     bRet = TRUE;
+                    bFunction = bIsFunction;
 
                     Displacement = SymbolDisp;
 
-                    if (Displacement == 0) {
+                    if (Displacement == 0 && bFunction) {
                         break;
                     }
                 }
