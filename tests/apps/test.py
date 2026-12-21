@@ -142,35 +142,62 @@ def readFrames(stderr):
 
 
 def checkFrames(checkExprs, stderr, testExe, testSrc):
-    """Check the `// CHECK_FRAME: [<module>!]<function> <file>@<marker>`
-    annotations against the first stack dump's frames, from the top."""
+    """Check the `// CHECK_FRAME: [<module>!]<function> [<file>@<marker>]`
+    annotations against the first stack dump's frames, from the top.  Without
+    a location, frames match by module and function alone.  `...` skips any
+    frames, up to the first that matches the next annotation."""
 
     frames = readFrames(stderr)
     ok = True
-    for index, checkExpr in enumerate(checkExprs):
-        symbol, location = checkExpr.split()
+    index = 0
+    skip = False
+    for checkExpr in checkExprs:
+        if checkExpr == '...':
+            skip = True
+            continue
+
+        fields = checkExpr.split()
+        symbol = fields[0]
         if '!' in symbol:
             module, function = symbol.split('!', 1)
         else:
             module, function = os.path.basename(testExe), symbol
-        fileName, marker = location.split('@', 1)
-        lineNo = findMarker(os.path.join(os.path.dirname(testSrc), fileName), marker)
-        expected = '%s!%s+0x...  [.../%s:%u]' % (module, function, fileName, lineNo)
+        if len(fields) > 1:
+            fileName, marker = fields[1].split('@', 1)
+            lineNo = findMarker(os.path.join(os.path.dirname(testSrc), fileName), marker)
+            expected = '%s!%s+0x...  [.../%s:%u]' % (module, function, fileName, lineNo)
+        else:
+            fileName, lineNo = None, None
+            expected = '%s!%s+0x...' % (module, function)
+
+        def frameMatches(frame):
+            frameModule, frameSymbol, frameFile, frameLine = frame
+            if frameModule.lower() != module.lower() or \
+               re.fullmatch(re.escape(function) + r'\+0x[0-9a-f]+', frameSymbol) is None:
+                return False
+            if fileName is None:
+                return True
+            return frameFile is not None and \
+                   re.split(r'[/\\]', frameFile)[-1] == fileName and \
+                   int(frameLine) == lineNo
+
+        if skip:
+            while index < len(frames) and not frameMatches(frames[index]):
+                index += 1
+            skip = False
 
         if index >= len(frames):
             writeStdout('# frame %u: expected %s, but there are only %u frames\n' % (index, expected, len(frames)))
             ok = False
             continue
-        frameModule, frameSymbol, frameFile, frameLine = frames[index]
-        frameOk = frameModule.lower() == module.lower() and \
-                  re.fullmatch(re.escape(function) + r'\+0x[0-9a-f]+', frameSymbol) is not None and \
-                  frameFile is not None and \
-                  re.split(r'[/\\]', frameFile)[-1] == fileName and \
-                  int(frameLine) == lineNo
-        if not frameOk:
-            actual = '%s!%s  [%s:%s]' % (frameModule, frameSymbol, frameFile, frameLine)
+        if not frameMatches(frames[index]):
+            frameModule, frameSymbol, frameFile, frameLine = frames[index]
+            actual = '%s!%s' % (frameModule, frameSymbol)
+            if frameFile is not None:
+                actual += '  [%s:%s]' % (frameFile, frameLine)
             writeStdout('# frame %u: expected %s, got %s\n' % (index, expected, actual))
             ok = False
+        index += 1
     return ok
 
 

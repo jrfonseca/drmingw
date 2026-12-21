@@ -144,7 +144,7 @@ cmake build/mingw64 "-DTEST_APPS=$PWD/build/apps/gcc-13-x86_64-linux;$PWD/build/
 `tests/apps/test.py catchsegv.exe app.exe app.c` runs one app and checks it against its source's annotations. It exits with 125 when the app skips itself. Annotations:
 
 - `// CHECK_EXIT_CODE:`, `// CHECK_STDOUT:`, `// CHECK_STDERR:`, and `// CATCHSEGV_OPTIONS: <options>`.
-- `// CHECK_FRAME: [<module>!]<function> <file>@<marker>`: the first stack dump's frames, in order from the top, must have that function, at the line of `<file>` (relative to the source) that has a `// @<marker>` comment. Prefer it to `CHECK_STDERR` regexes for frames.
+- `// CHECK_FRAME: [<module>!]<function> [<file>@<marker>]`: the first stack dump's frames, in order from the top, must have that function, at the line of `<file>` (relative to the source) that has a `// @<marker>` comment, or anywhere without one (for code without line information). `// CHECK_FRAME: ...` skips any frames, up to the first that matches the next `CHECK_FRAME`. Prefer it to `CHECK_STDERR` regexes for frames.
 - `// RUN_WITH: exchndl`: run the app without catchsegv, passing it the path of `exchndl.dll` (`test.py --exchndl`), which it loads and has report to stderr. The main build passes it only for apps of its own architecture; the others skip.
 - `// CASE: <name>`: the annotations after it, up to the next `CASE`, apply only to that case; those before the first apply to every case. Each case is a test of its own, `apps/<build>/<app>/<case>`, which runs the app with the case name as its argument (`test.py --case=<name>`).
 
