@@ -67,6 +67,8 @@ pe_get_section_info(void *obj,
         return_section->as_name = "";
     } else {
         PIMAGE_SECTION_HEADER pSection = pe_obj->Sections + section_index - 1;
+        // .eh_frame's pc-relative pointers need it
+        return_section->as_addr = PEGetImageBase(pe_obj->lpFileBase) + pSection->VirtualAddress;
         if (pSection->Misc.VirtualSize < pSection->SizeOfRawData) {
             return_section->as_size = pSection->Misc.VirtualSize;
         } else {
