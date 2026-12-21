@@ -249,6 +249,37 @@ static const DWORD interleaved_a1_line = __LINE__; __attribute__((section(".text
 }
 
 
+/*
+ * Assembly whose symbols aren't all declared as functions, as in libgcc's
+ * cygwin.S, where __chkstk_ms follows a function: each must be named after
+ * itself, not after the function before it, and the function must win over a
+ * label at its address.
+ */
+#ifdef __i386__
+#define ASM_SYM(name) "_" #name
+#else
+#define ASM_SYM(name) #name
+#endif
+
+extern "C" void asm_function(void);
+extern "C" void asm_label(void);
+
+__asm__(
+    ".section .text$asm_symbols,\"xr\"\n"
+    ".globl " ASM_SYM(asm_function_alias) "\n"
+    ".globl " ASM_SYM(asm_function) "\n"
+    ".def " ASM_SYM(asm_function) "; .scl 2; .type 32; .endef\n"
+    ASM_SYM(asm_function_alias) ":\n"
+    ASM_SYM(asm_function) ":\n"
+    "    nop\n"
+    "    ret\n"
+    ".globl " ASM_SYM(asm_label) "\n"
+    ASM_SYM(asm_label) ":\n"
+    "    nop\n"
+    "    ret\n"
+    ".text\n");
+
+
 #define LINE_BARRIER rand();
 
 
@@ -292,6 +323,14 @@ main(int argc, char **argv)
         checkSymLine(hProcess, (PVOID)&interleaved_a3, "interleaved_a3", __FILE__, interleaved_a3_line, 0);
 
         checkCaller(hProcess, (PVOID)&main, "main", __FILE__, __LINE__); LINE_BARRIER
+
+        // Only COFF symbols name these, which the split builds strip
+        PIMAGE_DOS_HEADER pDosHeader = (PIMAGE_DOS_HEADER)GetModuleHandleA(NULL);
+        PIMAGE_NT_HEADERS pNtHeaders = (PIMAGE_NT_HEADERS)((PBYTE)pDosHeader + pDosHeader->e_lfanew);
+        if (pNtHeaders->FileHeader.NumberOfSymbols) {
+            checkSym(hProcess, (PVOID)&asm_function, "asm_function", 0);
+            checkSym(hProcess, (PBYTE)&asm_label + 1, "asm_label", 1);
+        }
 
         // Test DbgHelp fallback
         // XXX: Doesn't work reliably on Wine
