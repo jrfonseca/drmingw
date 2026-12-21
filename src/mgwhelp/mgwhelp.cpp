@@ -38,6 +38,8 @@
 
 #include "dwarf_pe.h"
 #include "dwarf_find.h"
+#include "dwarf_unwind.h"
+#include "wine.h"
 
 #include "demangle.h"
 
@@ -110,6 +112,8 @@ struct mgwhelp_process {
     HANDLE hProcess;
 
     struct mgwhelp_module *modules;
+
+    struct mgwhelp_walk *walks;
 };
 
 
@@ -483,6 +487,7 @@ static void
 mgwhelp_module_destroy(struct mgwhelp_module *module)
 {
     if (module->dwarf.dbg) {
+        dwarf_unwind_free(&module->dwarf);
         Dwarf_Error error = 0;
         dwarf_pe_finish(module->dwarf.dbg, &error);
     }
@@ -833,6 +838,442 @@ MgwUnDecorateSymbolName(PCSTR DecoratedName,
 }
 
 
+/*
+ * Stack walks.
+ *
+ * On x86 and x86_64, mgwhelp walks the stack itself, so that it can unwind
+ * frames with DWARF call frame information, which Microsoft's DbgHelp
+ * ignores.  Frames without it are unwound by DbgHelp, whose own walk carries
+ * on through consecutive such frames, so that the state it keeps from one to
+ * the next (e.g., FPO's) isn't lost.
+ *
+ * Each call returns one frame, and unwinds into its caller ahead of time, as
+ * DbgHelp does, for AddrReturn and Params.
+ */
+
+#if defined(__i386__) || defined(__x86_64__)
+
+#define MGWHELP_WALK_MAGIC 0x4b4c4157574d474dULL  // "MGWWALK"
+
+#ifdef _WIN64
+typedef WOW64_CONTEXT X86_CONTEXT;
+#else
+typedef CONTEXT X86_CONTEXT;
+#endif
+
+struct mgwhelp_walk {
+    struct mgwhelp_walk *next;
+
+    LPSTACKFRAME64 owner;
+    DWORD MachineType;
+    dwarf_unwind_machine machine;
+
+    unsigned index;
+    dwarf_unwind_regs regs;
+
+    bool has_caller;
+    dwarf_unwind_regs caller;
+
+    // Whether DbgHelp unwound the caller, and its walk can go on from there
+    bool dbghelp_live;
+    STACKFRAME64 dbghelp_frame;
+    alignas(16) BYTE dbghelp_context[sizeof(CONTEXT)];
+};
+
+
+static const size_t x86_context_offsets[] = {
+    offsetof(X86_CONTEXT, Eax), offsetof(X86_CONTEXT, Ecx), offsetof(X86_CONTEXT, Edx),
+    offsetof(X86_CONTEXT, Ebx), offsetof(X86_CONTEXT, Esp), offsetof(X86_CONTEXT, Ebp),
+    offsetof(X86_CONTEXT, Esi), offsetof(X86_CONTEXT, Edi), offsetof(X86_CONTEXT, Eip),
+};
+
+#ifdef _WIN64
+static const size_t amd64_context_offsets[] = {
+    offsetof(CONTEXT, Rax), offsetof(CONTEXT, Rdx), offsetof(CONTEXT, Rcx),
+    offsetof(CONTEXT, Rbx), offsetof(CONTEXT, Rsi), offsetof(CONTEXT, Rdi),
+    offsetof(CONTEXT, Rbp), offsetof(CONTEXT, Rsp), offsetof(CONTEXT, R8),
+    offsetof(CONTEXT, R9),  offsetof(CONTEXT, R10), offsetof(CONTEXT, R11),
+    offsetof(CONTEXT, R12), offsetof(CONTEXT, R13), offsetof(CONTEXT, R14),
+    offsetof(CONTEXT, R15), offsetof(CONTEXT, Rip),
+};
+#endif
+
+
+static size_t
+context_size(dwarf_unwind_machine machine)
+{
+    return machine == DWARF_UNWIND_I386 ? sizeof(X86_CONTEXT) : sizeof(CONTEXT);
+}
+
+
+static void
+context_to_regs(dwarf_unwind_machine machine, const void *pContext, dwarf_unwind_regs *regs)
+{
+    const BYTE *p = (const BYTE *)pContext;
+    ZeroMemory(regs, sizeof *regs);
+    if (machine == DWARF_UNWIND_I386) {
+        for (unsigned i = 0; i < _countof(x86_context_offsets); ++i) {
+            regs->r[i] = *(const DWORD *)(p + x86_context_offsets[i]);
+        }
+        regs->valid = (1u << _countof(x86_context_offsets)) - 1;
+    } else {
+#ifdef _WIN64
+        for (unsigned i = 0; i < _countof(amd64_context_offsets); ++i) {
+            regs->r[i] = *(const DWORD64 *)(p + amd64_context_offsets[i]);
+        }
+        regs->valid = (1u << _countof(amd64_context_offsets)) - 1;
+#endif
+    }
+}
+
+
+static void
+regs_to_context(dwarf_unwind_machine machine, const dwarf_unwind_regs *regs, void *pContext)
+{
+    BYTE *p = (BYTE *)pContext;
+    if (machine == DWARF_UNWIND_I386) {
+        for (unsigned i = 0; i < _countof(x86_context_offsets); ++i) {
+            if (regs->valid & (1u << i)) {
+                *(DWORD *)(p + x86_context_offsets[i]) = (DWORD)regs->r[i];
+            }
+        }
+    } else {
+#ifdef _WIN64
+        for (unsigned i = 0; i < _countof(amd64_context_offsets); ++i) {
+            if (regs->valid & (1u << i)) {
+                *(DWORD64 *)(p + amd64_context_offsets[i]) = regs->r[i];
+            }
+        }
+#endif
+    }
+}
+
+
+struct walk_memory {
+    HANDLE hProcess;
+    PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine;
+};
+
+
+static BOOL CALLBACK
+walk_read_process_memory(HANDLE hProcess,
+                         DWORD64 qwBaseAddress,
+                         PVOID lpBuffer,
+                         DWORD nSize,
+                         LPDWORD lpNumberOfBytesRead)
+{
+    SIZE_T NumberOfBytesRead = 0;
+    BOOL bRet = ReadProcessMemory(hProcess, (LPCVOID)(UINT_PTR)qwBaseAddress, lpBuffer, nSize,
+                                  &NumberOfBytesRead);
+    *lpNumberOfBytesRead = (DWORD)NumberOfBytesRead;
+    return bRet;
+}
+
+
+static bool
+walk_read_memory(void *ctx, DWORD64 address, void *buffer, DWORD size)
+{
+    const walk_memory *memory = (const walk_memory *)ctx;
+    DWORD dwRead = 0;
+    return memory->ReadMemoryRoutine(memory->hProcess, address, buffer, size, &dwRead) &&
+           dwRead == size;
+}
+
+
+// Abandoned walks' frames may be gone, so only the caller's own is cleared
+static void
+walk_destroy(struct mgwhelp_process *process, struct mgwhelp_walk *walk,
+             LPSTACKFRAME64 StackFrame = nullptr)
+{
+    for (struct mgwhelp_walk **link = &process->walks; *link; link = &(*link)->next) {
+        if (*link == walk) {
+            *link = walk->next;
+            break;
+        }
+    }
+    if (StackFrame && StackFrame->Reserved[1] == (DWORD64)(UINT_PTR)walk) {
+        StackFrame->Reserved[0] = 0;
+        StackFrame->Reserved[1] = 0;
+    }
+    delete walk;
+}
+
+
+// The walk of the stack frame, unless it is a first call
+static struct mgwhelp_walk *
+walk_lookup(struct mgwhelp_process *process, LPSTACKFRAME64 StackFrame)
+{
+    for (struct mgwhelp_walk *walk = process->walks; walk; walk = walk->next) {
+        if (walk->owner == StackFrame) {
+            if (StackFrame->Reserved[0] == MGWHELP_WALK_MAGIC &&
+                StackFrame->Reserved[1] == (DWORD64)(UINT_PTR)walk) {
+                return walk;
+            }
+            // The caller started over with the same frame
+            walk_destroy(process, walk);
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
+
+// Unwinds with DbgHelp, carrying on with its walk if it unwound the frame
+// before too
+static bool
+walk_dbghelp(struct mgwhelp_walk *walk,
+             HANDLE hProcess,
+             HANDLE hThread,
+             PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine,
+             PFUNCTION_TABLE_ACCESS_ROUTINE64 FunctionTableAccessRoutine,
+             PGET_MODULE_BASE_ROUTINE64 GetModuleBaseRoutine,
+             PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress,
+             const void *pContext)
+{
+    dwarf_unwind_machine machine = walk->machine;
+    unsigned pc = dwarf_unwind_pc(machine);
+    unsigned sp = dwarf_unwind_sp(machine);
+    unsigned fp = dwarf_unwind_fp(machine);
+    STACKFRAME64 *frame = &walk->dbghelp_frame;
+
+    if (!walk->dbghelp_live) {
+        // DbgHelp takes the first frame's address to be the current
+        // instruction's, so give it the call's, which a return address after
+        // a noreturn call is past the end of
+        dwarf_unwind_regs regs = walk->regs;
+        if (walk->index) {
+            --regs.r[pc];
+        }
+
+        ZeroMemory(frame, sizeof *frame);
+        frame->AddrPC.Offset = regs.r[pc];
+        frame->AddrPC.Mode = AddrModeFlat;
+        frame->AddrStack.Offset = regs.r[sp];
+        frame->AddrStack.Mode = AddrModeFlat;
+        frame->AddrFrame.Offset = regs.r[fp];
+        frame->AddrFrame.Mode = AddrModeFlat;
+        memcpy(walk->dbghelp_context, pContext, context_size(machine));
+        regs_to_context(machine, &regs, walk->dbghelp_context);
+
+        if (!StackWalk64(walk->MachineType, hProcess, hThread, frame, walk->dbghelp_context,
+                         ReadMemoryRoutine, FunctionTableAccessRoutine, GetModuleBaseRoutine,
+                         TranslateAddress)) {
+            return false;
+        }
+        walk->dbghelp_live = true;
+    }
+
+    if (!StackWalk64(walk->MachineType, hProcess, hThread, frame, walk->dbghelp_context,
+                     ReadMemoryRoutine, FunctionTableAccessRoutine, GetModuleBaseRoutine,
+                     TranslateAddress)) {
+        walk->dbghelp_live = false;
+        return false;
+    }
+
+    dwarf_unwind_regs *caller = &walk->caller;
+    if (machine == DWARF_UNWIND_AMD64) {
+        // DbgHelp restores the registers that calls preserve, rbp included,
+        // which AddrFrame isn't
+        context_to_regs(machine, walk->dbghelp_context, caller);
+        caller->valid &= dwarf_unwind_callee_saved(machine);
+    } else {
+        *caller = walk->regs;
+        caller->valid = 0;
+        caller->r[fp] = frame->AddrFrame.Offset;
+        caller->valid |= 1u << fp;
+    }
+    caller->r[pc] = frame->AddrPC.Offset;
+    caller->r[sp] = frame->AddrStack.Offset;
+    caller->valid |= (1u << pc) | (1u << sp);
+
+    // Wine's DbgHelp's walks would otherwise go on forever
+    if (frame->AddrPC.Offset == 0 || frame->AddrStack.Offset <= walk->regs.r[sp] ||
+        (frame->AddrFrame.Offset == 0 && isInsideWine())) {
+        walk->dbghelp_live = false;
+        return false;
+    }
+
+    return true;
+}
+
+
+static bool
+walk_unwind(struct mgwhelp_walk *walk,
+            HANDLE hProcess,
+            HANDLE hThread,
+            PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine,
+            PFUNCTION_TABLE_ACCESS_ROUTINE64 FunctionTableAccessRoutine,
+            PGET_MODULE_BASE_ROUTINE64 GetModuleBaseRoutine,
+            PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress,
+            const void *pContext)
+{
+    DWORD64 pc = walk->regs.r[dwarf_unwind_pc(walk->machine)];
+
+    // A return address may be past the end of the calling function, after a
+    // call to a noreturn function
+    DWORD64 Address = walk->index ? pc - 1 : pc;
+
+    DWORD64 Offset = 0;
+    struct mgwhelp_module *module = mgwhelp_find_module(hProcess, Address, &Offset);
+    if (module) {
+        walk_memory memory = {hProcess, ReadMemoryRoutine};
+        dwarf_unwind_target target = {walk->machine, walk_read_memory, &memory};
+        switch (dwarf_unwind_step(&module->dwarf, &target, Offset, &walk->regs, &walk->caller)) {
+        case DWARF_UNWIND_OK:
+            walk->dbghelp_live = false;
+            return true;
+        case DWARF_UNWIND_END:
+            return false;
+        case DWARF_UNWIND_NO_FDE:
+        case DWARF_UNWIND_FAILED:
+            break;
+        }
+    }
+
+    return walk_dbghelp(walk, hProcess, hThread, ReadMemoryRoutine, FunctionTableAccessRoutine,
+                        GetModuleBaseRoutine, TranslateAddress, pContext);
+}
+
+
+static BOOL
+walk_stack(struct mgwhelp_process *process,
+           DWORD MachineType,
+           dwarf_unwind_machine machine,
+           HANDLE hProcess,
+           HANDLE hThread,
+           LPSTACKFRAME64 StackFrame,
+           PVOID ContextRecord,
+           PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine,
+           PFUNCTION_TABLE_ACCESS_ROUTINE64 FunctionTableAccessRoutine,
+           PGET_MODULE_BASE_ROUTINE64 GetModuleBaseRoutine,
+           PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress)
+{
+    if (!ReadMemoryRoutine) {
+        ReadMemoryRoutine = walk_read_process_memory;
+    }
+
+    struct mgwhelp_walk *walk = walk_lookup(process, StackFrame);
+    if (walk) {
+        if (!walk->has_caller) {
+            walk_destroy(process, walk, StackFrame);
+            return FALSE;
+        }
+        walk->regs = walk->caller;
+        ++walk->index;
+    } else {
+        walk = new (std::nothrow) mgwhelp_walk();
+        if (!walk) {
+            return FALSE;
+        }
+        walk->owner = StackFrame;
+        walk->MachineType = MachineType;
+        walk->machine = machine;
+        context_to_regs(machine, ContextRecord, &walk->regs);
+        walk->next = process->walks;
+        process->walks = walk;
+        StackFrame->Reserved[0] = MGWHELP_WALK_MAGIC;
+        StackFrame->Reserved[1] = (DWORD64)(UINT_PTR)walk;
+    }
+
+    regs_to_context(machine, &walk->regs, ContextRecord);
+
+    walk->has_caller = walk_unwind(walk, hProcess, hThread, ReadMemoryRoutine,
+                                   FunctionTableAccessRoutine, GetModuleBaseRoutine,
+                                   TranslateAddress, ContextRecord);
+
+    const dwarf_unwind_regs *regs = &walk->regs;
+    StackFrame->AddrPC.Offset = regs->r[dwarf_unwind_pc(machine)];
+    StackFrame->AddrPC.Mode = AddrModeFlat;
+    StackFrame->AddrStack.Offset = regs->r[dwarf_unwind_sp(machine)];
+    StackFrame->AddrStack.Mode = AddrModeFlat;
+    StackFrame->AddrFrame.Offset = regs->r[dwarf_unwind_fp(machine)];
+    StackFrame->AddrFrame.Mode = AddrModeFlat;
+    StackFrame->AddrReturn.Offset = 0;
+    StackFrame->AddrReturn.Mode = AddrModeFlat;
+    ZeroMemory(StackFrame->Params, sizeof StackFrame->Params);
+    StackFrame->FuncTableEntry = nullptr;
+    StackFrame->Far = FALSE;
+    StackFrame->Virtual = TRUE;
+
+    if (walk->has_caller) {
+        const dwarf_unwind_regs *caller = &walk->caller;
+        StackFrame->AddrReturn.Offset = caller->r[dwarf_unwind_pc(machine)];
+
+        // The arguments, or their home space, above the return address
+        DWORD64 Address = caller->r[dwarf_unwind_sp(machine)];
+        walk_memory memory = {hProcess, ReadMemoryRoutine};
+        for (unsigned i = 0; i < _countof(StackFrame->Params); ++i) {
+            if (machine == DWARF_UNWIND_I386) {
+                DWORD Param = 0;
+                walk_read_memory(&memory, Address + (DWORD64)i * sizeof Param, &Param,
+                                 sizeof Param);
+                StackFrame->Params[i] = Param;
+            } else {
+                DWORD64 Param = 0;
+                walk_read_memory(&memory, Address + (DWORD64)i * sizeof Param, &Param,
+                                 sizeof Param);
+                StackFrame->Params[i] = Param;
+            }
+        }
+    }
+
+    return TRUE;
+}
+
+
+static void
+walks_destroy(struct mgwhelp_process *process)
+{
+    while (process->walks) {
+        walk_destroy(process, process->walks);
+    }
+}
+
+#else
+
+static void
+walks_destroy(struct mgwhelp_process *process)
+{
+}
+
+#endif
+
+
+BOOL WINAPI
+MgwStackWalk64(DWORD MachineType,
+               HANDLE hProcess,
+               HANDLE hThread,
+               LPSTACKFRAME64 StackFrame,
+               PVOID ContextRecord,
+               PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine,
+               PFUNCTION_TABLE_ACCESS_ROUTINE64 FunctionTableAccessRoutine,
+               PGET_MODULE_BASE_ROUTINE64 GetModuleBaseRoutine,
+               PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress)
+{
+#if defined(__i386__) || defined(__x86_64__)
+    struct mgwhelp_process *process = mgwhelp_process_lookup(hProcess);
+    if (process && ContextRecord) {
+        if (MachineType == IMAGE_FILE_MACHINE_I386) {
+            return walk_stack(process, MachineType, DWARF_UNWIND_I386, hProcess, hThread,
+                              StackFrame, ContextRecord, ReadMemoryRoutine,
+                              FunctionTableAccessRoutine, GetModuleBaseRoutine, TranslateAddress);
+        }
+#ifdef _WIN64
+        if (MachineType == IMAGE_FILE_MACHINE_AMD64) {
+            return walk_stack(process, MachineType, DWARF_UNWIND_AMD64, hProcess, hThread,
+                              StackFrame, ContextRecord, ReadMemoryRoutine,
+                              FunctionTableAccessRoutine, GetModuleBaseRoutine, TranslateAddress);
+        }
+#endif
+    }
+#endif
+
+    return StackWalk64(MachineType, hProcess, hThread, StackFrame, ContextRecord,
+                       ReadMemoryRoutine, FunctionTableAccessRoutine, GetModuleBaseRoutine,
+                       TranslateAddress);
+}
+
+
 BOOL WINAPI
 MgwSymCleanup(HANDLE hProcess)
 {
@@ -844,6 +1285,8 @@ MgwSymCleanup(HANDLE hProcess)
     process = *link;
     while (process) {
         if (process->hProcess == hProcess) {
+            walks_destroy(process);
+
             module = process->modules;
             while (module) {
                 struct mgwhelp_module *next = module->next;

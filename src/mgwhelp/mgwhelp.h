@@ -27,6 +27,17 @@ MgwSymInitialize(HANDLE hProcess, PCSTR UserSearchPath, BOOL fInvadeProcess);
 EXTERN_C BOOL WINAPI
 MgwSymCleanup(HANDLE hProcess);
 
+EXTERN_C BOOL WINAPI
+MgwStackWalk64(DWORD MachineType,
+               HANDLE hProcess,
+               HANDLE hThread,
+               LPSTACKFRAME64 StackFrame,
+               PVOID ContextRecord,
+               PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine,
+               PFUNCTION_TABLE_ACCESS_ROUTINE64 FunctionTableAccessRoutine,
+               PGET_MODULE_BASE_ROUTINE64 GetModuleBaseRoutine,
+               PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress);
+
 EXTERN_C DWORD WINAPI
 MgwSymSetOptions(DWORD SymOptions);
 

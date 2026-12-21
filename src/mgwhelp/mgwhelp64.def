@@ -37,7 +37,7 @@ EXPORTS
 	SearchTreeForFile
 	SearchTreeForFileW
 	StackWalk
-	StackWalk64
+	StackWalk64 = MgwStackWalk64
 	SymAddSymbol
 	SymAddSymbolW
 	SymEnumLines

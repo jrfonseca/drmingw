@@ -83,16 +83,9 @@ set (TEST_APPS_GCC_XFAIL
     dwarf_lto/cxx_overload
 )
 
-# GCC's LTO omits the frame pointer of a_crash and b_crash for i686, despite
-# -fno-omit-frame-pointer, and Microsoft's DbgHelp's stack walk on i686 needs
-# it, unlike Wine's, which reads DWARF CFI, so their callers' frames are
-# missing.  These are marked as expected failures of the GCC i686 apps with
-# Microsoft's DbgHelp (on Windows, or under Wine with WINE_NATIVE_DBGHELP), so
-# that they're noticed once fixed.
-set (TEST_APPS_GCC_X86_DBGHELP_XFAIL
-    dwarf_lto/plain_a
-    dwarf_lto/plain_b
-)
+# Expected failures of the GCC i686 apps with Microsoft's DbgHelp (on Windows,
+# or under Wine with WINE_NATIVE_DBGHELP), so that they're noticed once fixed
+set (TEST_APPS_GCC_X86_DBGHELP_XFAIL)
 
 set (TEST_APPS_AEDEBUG_CHILDREN)
 

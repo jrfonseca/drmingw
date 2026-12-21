@@ -85,6 +85,13 @@ struct dwarf_cu {
     std::vector<Dwarf_Addr> funcs_max_high;
 };
 
+struct dwarf_fde_list {
+    Dwarf_Cie *cies = nullptr;
+    Dwarf_Signed cie_count = 0;
+    Dwarf_Fde *fdes = nullptr;
+    Dwarf_Signed fde_count = 0;
+};
+
 struct dwarf_module {
     Dwarf_Debug dbg = nullptr;
 
@@ -94,6 +101,11 @@ struct dwarf_module {
 
     bool cus_loaded = false;
     std::vector<dwarf_cu> cus;
+
+    // Call frame information, from .eh_frame and .debug_frame
+    bool fdes_loaded = false;
+    dwarf_fde_list eh_frame;
+    dwarf_fde_list debug_frame;
 };
 
 bool

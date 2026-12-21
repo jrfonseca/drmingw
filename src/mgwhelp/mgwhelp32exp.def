@@ -38,7 +38,7 @@ EXPORTS
 	SearchTreeForFile = SearchTreeForFile@12
 	SearchTreeForFileW = SearchTreeForFileW@12
 	StackWalk = StackWalk@36
-	StackWalk64 = StackWalk64@36
+	StackWalk64 = MgwStackWalk64@36
 	SymAddSymbol = SymAddSymbol@32
 	SymAddSymbolW = SymAddSymbolW@32
 	SymEnumLines = SymEnumLines@28

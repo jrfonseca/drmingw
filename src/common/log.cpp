@@ -532,8 +532,6 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
         lprintf(L"AddrPC           Params\n");
     }
 
-    BOOL bInsideWine = isInsideWine();
-
     DWORD64 PrevFrameStackOffset = StackFrame.AddrStack.Offset - 1;
     BOOL bPrevFrameSameStack = FALSE;
     int nudge = 0;
@@ -621,12 +619,6 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
         }
         PrevFrameStackOffset = StackFrame.AddrStack.Offset;
         bPrevFrameSameStack = bSameStack;
-
-        // Wine's StackWalk64 implementation on certain yield never ending
-        // stack backtraces unless one bails out when AddrFrame is zero.
-        if (bInsideWine && StackFrame.AddrFrame.Offset == 0) {
-            break;
-        }
 
         /*
          * When we walk into the callers, StackFrame.AddrPC.Offset will not
