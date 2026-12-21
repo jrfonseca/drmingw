@@ -63,6 +63,46 @@ add_test (
 )
 
 #
+# test_mgwhelp_unwind
+#
+# Stack walks through frames with each kind of call frame information rule,
+# and through frames that DbgHelp unwinds, on x86 and x86_64.
+#
+
+if (NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64.*|AARCH64.*|arm64.*|ARM64.*)")
+    enable_language (ASM)
+
+    # Without DWARF call frame information, and on x86_64 with .pdata only
+    add_library (test_mgwhelp_unwind_dll SHARED test_mgwhelp_unwind_dll.c)
+    set_target_properties (test_mgwhelp_unwind_dll PROPERTIES PREFIX "")
+    target_compile_options (test_mgwhelp_unwind_dll PRIVATE -g0 -fno-omit-frame-pointer)
+    if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+        target_compile_options (test_mgwhelp_unwind_dll PRIVATE
+            -fno-asynchronous-unwind-tables -fno-unwind-tables)
+    endif ()
+
+    add_executable (test_mgwhelp_unwind
+        test_mgwhelp_unwind.cpp
+        test_mgwhelp_unwind_nofp.c
+        test_mgwhelp_unwind_asm.S
+        test_mgwhelp_unwind_df.S
+    )
+    set_source_files_properties (test_mgwhelp_unwind_nofp.c PROPERTIES
+        COMPILE_OPTIONS "-O2;-fomit-frame-pointer;-fno-optimize-sibling-calls")
+    target_link_libraries (test_mgwhelp_unwind
+        mgwhelp_implib
+        test_mgwhelp_unwind_dll
+        psapi
+    )
+    add_dependencies (check test_mgwhelp_unwind)
+    add_test (
+        NAME test_mgwhelp_unwind
+        COMMAND test_mgwhelp_unwind
+    )
+endif ()
+
+
+#
 # test_mgwhelp_split
 #
 # https://sourceware.org/gdb/onlinedocs/gdb/Separate-Debug-Files.html
