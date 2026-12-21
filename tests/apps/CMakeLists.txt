@@ -446,6 +446,31 @@ if (MINGW)
     target_link_options (unwind_nofp PRIVATE -Wl,-S)
 endif ()
 
+# Modules with DWARF and modules with PDBs, whose frames unwind_mixed.c
+# interleaves, so in the PDB builds only, where the DWARF ones override the
+# directory's options for PDBs
+if (APPS_PDB)
+    set (UNWIND_MIXED_FLAGS -O2 -fomit-frame-pointer -fno-optimize-sibling-calls)
+
+    macro (unwind_mixed_dwarf TARGET)
+        set_property (TARGET ${TARGET} PROPERTY COMPILE_OPTIONS ${UNWIND_MIXED_FLAGS} ${ARGN})
+        set_property (TARGET ${TARGET} PROPERTY LINK_OPTIONS "")
+    endmacro ()
+
+    add_test_executable (unwind_mixed unwind_mixed.c)
+    unwind_mixed_dwarf (unwind_mixed)
+    foreach (_dll IN ITEMS dwarf_a dwarf_b pdb_a pdb_b)
+        add_library (unwind_mixed_${_dll} SHARED unwind_mixed_dll.c)
+        set_target_properties (unwind_mixed_${_dll} PROPERTIES PREFIX "")
+        add_dependencies (unwind_mixed unwind_mixed_${_dll})
+    endforeach ()
+    # .eh_frame, and only .debug_frame (with .pdata on x86_64)
+    unwind_mixed_dwarf (unwind_mixed_dwarf_a -fasynchronous-unwind-tables)
+    unwind_mixed_dwarf (unwind_mixed_dwarf_b)
+    target_compile_options (unwind_mixed_pdb_a PRIVATE ${UNWIND_MIXED_FLAGS})
+    target_compile_options (unwind_mixed_pdb_b PRIVATE ${UNWIND_MIXED_FLAGS})
+endif ()
+
 
 #
 # Write a manifest describing these apps, which the main project reads (see

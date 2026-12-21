@@ -87,6 +87,21 @@ set (TEST_APPS_GCC_XFAIL
 # or under Wine with WINE_NATIVE_DBGHELP), so that they're noticed once fixed
 set (TEST_APPS_GCC_X86_DBGHELP_XFAIL)
 
+# Before Wine 11.16 (4ac0555e), on hosts with 5-level paging, Wine leaves the top
+# of the address space free, and MapViewOfFileEx of a view at a base address
+# that ends past it returns that address, with nothing mapped.  Microsoft's
+# DbgHelp maps parts of PDBs this way, so it faults reading them and drops the
+# module, and walks through x86_64 PDB DLLs go wrong.
+set (TEST_APPS_WINE_LA57 FALSE)
+if (TEST_APPS_WINE_VERSION AND TEST_APPS_WINE_VERSION VERSION_LESS 11.16 AND
+    EXISTS /proc/cpuinfo)
+    file (STRINGS /proc/cpuinfo _cpu_flags REGEX "^flags.* la57( |$)" LIMIT_COUNT 1)
+    if (_cpu_flags)
+        set (TEST_APPS_WINE_LA57 TRUE)
+    endif ()
+endif ()
+set (TEST_APPS_WINE_LA57_PDB_X86_64_DISABLED unwind_mixed)
+
 set (TEST_APPS_AEDEBUG_CHILDREN)
 
 if (TEST_APPS AND CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
@@ -200,6 +215,11 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
             # The lists below name either an app, for all its cases, or one
             # case of it, as <app>/<case>.
             if (TEST_APP_NAME IN_LIST TEST_APPS_DISABLED OR TEST_APP_ID IN_LIST TEST_APPS_DISABLED)
+                set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
+            endif ()
+            if (TEST_APPS_WINE_LA57 AND TEST_APPS_DEBUG_INFO STREQUAL "pdb" AND
+                TEST_APPS_ARCH STREQUAL "x86_64" AND
+                TEST_APP_NAME IN_LIST TEST_APPS_WINE_LA57_PDB_X86_64_DISABLED)
                 set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
             endif ()
             if (TEST_APPS_COMPILER_ID STREQUAL "GNU" AND
