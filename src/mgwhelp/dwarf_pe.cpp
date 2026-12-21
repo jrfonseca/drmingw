@@ -37,7 +37,7 @@
 #include "paths.h"
 
 
-typedef struct {
+typedef struct pe_access_object_s {
     HANDLE hFileMapping;
     SIZE_T nFileSize;
     union {
@@ -48,7 +48,63 @@ typedef struct {
     PIMAGE_SECTION_HEADER Sections;
     PIMAGE_SYMBOL pSymbolTable;
     PSTR pStringTable;
+    // Names of the sections, NUL-terminated
+    char (*SectionNames)[IMAGE_SIZEOF_SHORT_NAME + 1];
+    // For a separate debug file, the image, whose sections it has only the
+    // headers of (e.g., .eh_frame, with objcopy --only-keep-debug)
+    struct pe_access_object_s *pImage;
 } pe_access_object_t;
+
+
+static void
+pe_free(pe_access_object_t *pe_obj)
+{
+    if (pe_obj->pImage) {
+        pe_free(pe_obj->pImage);
+    }
+    UnmapViewOfFile(pe_obj->lpFileBase);
+    CloseHandle(pe_obj->hFileMapping);
+    free(pe_obj->SectionNames);
+    free(pe_obj);
+}
+
+
+static const char *
+pe_section_name(pe_access_object_t *pe_obj, WORD i)
+{
+    const char *name = pe_obj->SectionNames[i];
+    if (name[0] == '/') {
+        return &pe_obj->pStringTable[atoi(&name[1])];
+    }
+    if (strcmp(name, ".eh_fram") == 0) {
+        // Truncated without a string table, as by strip or lld
+        return ".eh_frame";
+    }
+    return name;
+}
+
+
+// The header of the section that holds the data of the i-th section, in
+// pe_obj or its image, if any does
+static PIMAGE_SECTION_HEADER
+pe_section_data(pe_access_object_t *pe_obj, WORD i, pe_access_object_t **owner)
+{
+    PIMAGE_SECTION_HEADER pSection = pe_obj->Sections + i;
+    if (pSection->PointerToRawData && pSection->SizeOfRawData) {
+        *owner = pe_obj;
+        return pSection;
+    }
+    pe_access_object_t *pImage = pe_obj->pImage;
+    if (pImage) {
+        const char *name = pe_section_name(pe_obj, i);
+        for (WORD j = 0; j < pImage->pNtHeaders->FileHeader.NumberOfSections; ++j) {
+            if (strcmp(pe_section_name(pImage, j), name) == 0) {
+                return pe_section_data(pImage, j, owner);
+            }
+        }
+    }
+    return NULL;
+}
 
 
 static int
@@ -66,18 +122,20 @@ pe_get_section_info(void *obj,
         return_section->as_size = 0;
         return_section->as_name = "";
     } else {
-        PIMAGE_SECTION_HEADER pSection = pe_obj->Sections + section_index - 1;
+        WORD i = (WORD)(section_index - 1);
+        PIMAGE_SECTION_HEADER pSection = pe_obj->Sections + i;
         // .eh_frame's pc-relative pointers need it
         return_section->as_addr = PEGetImageBase(pe_obj->lpFileBase) + pSection->VirtualAddress;
-        if (pSection->Misc.VirtualSize < pSection->SizeOfRawData) {
-            return_section->as_size = pSection->Misc.VirtualSize;
+        pe_access_object_t *owner = NULL;
+        PIMAGE_SECTION_HEADER pData = pe_section_data(pe_obj, i, &owner);
+        if (!pData) {
+            return_section->as_size = 0;
+        } else if (pData->Misc.VirtualSize < pData->SizeOfRawData) {
+            return_section->as_size = pData->Misc.VirtualSize;
         } else {
-            return_section->as_size = pSection->SizeOfRawData;
+            return_section->as_size = pData->SizeOfRawData;
         }
-        return_section->as_name = (const char *)pSection->Name;
-        if (return_section->as_name[0] == '/') {
-            return_section->as_name = &pe_obj->pStringTable[atoi(&return_section->as_name[1])];
-        }
+        return_section->as_name = pe_section_name(pe_obj, i);
     }
     return_section->as_type = 0;
     return_section->as_flags = 0;
@@ -139,8 +197,12 @@ pe_load_section(void *obj, Dwarf_Unsigned section_index, Dwarf_Small **return_da
     if (section_index == 0) {
         return DW_DLV_NO_ENTRY;
     } else {
-        PIMAGE_SECTION_HEADER pSection = pe_obj->Sections + section_index - 1;
-        *return_data = pe_obj->lpFileBase + pSection->PointerToRawData;
+        pe_access_object_t *owner = NULL;
+        PIMAGE_SECTION_HEADER pData = pe_section_data(pe_obj, (WORD)(section_index - 1), &owner);
+        if (!pData) {
+            return DW_DLV_NO_ENTRY;
+        }
+        *return_data = owner->lpFileBase + pData->PointerToRawData;
         return DW_DLV_OK;
     }
 }
@@ -158,13 +220,14 @@ static const Dwarf_Obj_Access_Methods_a pe_methods = {
 };
 
 
-int
-mgwhelp_dwarf_pe_init(HANDLE hFile,
-                      const wchar_t *image,
-                      Dwarf_Handler errhand,
-                      Dwarf_Ptr errarg,
-                      Dwarf_Debug *ret_dbg,
-                      Dwarf_Error *error)
+static int
+pe_init(HANDLE hFile,
+        const wchar_t *image,
+        pe_access_object_t *pImage,
+        Dwarf_Handler errhand,
+        Dwarf_Ptr errarg,
+        Dwarf_Debug *ret_dbg,
+        Dwarf_Error *error)
 {
     int res = DW_DLV_ERROR;
     pe_access_object_t *pe_obj;
@@ -177,6 +240,7 @@ mgwhelp_dwarf_pe_init(HANDLE hFile,
     if (!pe_obj) {
         goto no_internals;
     }
+    pe_obj->pImage = pImage;
 
     pe_obj->hFileMapping = CreateFileMapping(hFile, NULL, PAGE_READONLY, 0, 0, NULL);
     if (!pe_obj->hFileMapping) {
@@ -226,6 +290,15 @@ mgwhelp_dwarf_pe_init(HANDLE hFile,
 
     pe_obj->pStringTable =
         (PSTR)&pe_obj->pSymbolTable[pe_obj->pNtHeaders->FileHeader.NumberOfSymbols];
+
+    pe_obj->SectionNames = (char(*)[IMAGE_SIZEOF_SHORT_NAME + 1])calloc(
+        pe_obj->pNtHeaders->FileHeader.NumberOfSections + 1, sizeof pe_obj->SectionNames[0]);
+    if (!pe_obj->SectionNames) {
+        goto no_intfc;
+    }
+    for (WORD i = 0; i < pe_obj->pNtHeaders->FileHeader.NumberOfSections; ++i) {
+        memcpy(pe_obj->SectionNames[i], pe_obj->Sections[i].Name, IMAGE_SIZEOF_SHORT_NAME);
+    }
 
     // https://sourceware.org/gdb/onlinedocs/gdb/Separate-Debug-Files.html
     section_count = pe_get_section_count(pe_obj);
@@ -277,9 +350,12 @@ mgwhelp_dwarf_pe_init(HANDLE hFile,
                 if (hFile == INVALID_HANDLE_VALUE) {
                     OutputDebug("MGWHELP: %ls - not found\n", debugImageStr);
                 } else {
-                    res = mgwhelp_dwarf_pe_init(hFile, debugImageStr, errhand, errarg, ret_dbg,
-                                                error);
+                    res = pe_init(hFile, debugImageStr, pe_obj, errhand, errarg, ret_dbg, error);
                     CloseHandle(hFile);
+                    if (res == DW_DLV_OK) {
+                        // The debug file's object owns this one now
+                        return res;
+                    }
                     break;
                 }
             }
@@ -326,9 +402,22 @@ no_intfc:
 no_view_of_file:
     CloseHandle(pe_obj->hFileMapping);
 no_file_mapping:
+    free(pe_obj->SectionNames);
     free(pe_obj);
 no_internals:
     return res;
+}
+
+
+int
+mgwhelp_dwarf_pe_init(HANDLE hFile,
+                      const wchar_t *image,
+                      Dwarf_Handler errhand,
+                      Dwarf_Ptr errarg,
+                      Dwarf_Debug *ret_dbg,
+                      Dwarf_Error *error)
+{
+    return pe_init(hFile, image, NULL, errhand, errarg, ret_dbg, error);
 }
 
 
@@ -337,14 +426,14 @@ dwarf_pe_finish(Dwarf_Debug dbg, Dwarf_Error *error)
 {
     Dwarf_Obj_Access_Interface_a *intfc = dbg->de_obj_file;
     pe_access_object_t *pe_obj = (pe_access_object_t *)intfc->ai_object;
-    free(intfc);
-    UnmapViewOfFile(pe_obj->lpFileBase);
-    CloseHandle(pe_obj->hFileMapping);
-    free(pe_obj);
     if (error) {
         *error = nullptr;
     }
-    return dwarf_object_finish(dbg);
+    // libdwarf refers to the sections' names and data until then
+    int res = dwarf_object_finish(dbg);
+    free(intfc);
+    pe_free(pe_obj);
+    return res;
 }
 
 
