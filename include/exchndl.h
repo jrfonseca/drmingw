@@ -50,3 +50,24 @@ ExcHndlSetLogFileNameA(const char *pszLogFileName);
 // You can also pass L"-" for stderr.
 EXTERN_C BOOL APIENTRY
 ExcHndlSetLogFileNameW(const WCHAR *pszLogFileName);
+
+
+// Also write a minidump to the given file on an unhandled exception.
+// The file name must be encoded for the current Windows code page.
+//
+// Off by default.  Pass NULL to turn it off again.  The file is overwritten
+// on each crash.
+//
+// The minidump is written by a helper process (rundll32.exe, running
+// exchndl.dll), as a crashed process can't reliably dump itself, and errors
+// are written to the report.
+EXTERN_C BOOL APIENTRY
+ExcHndlSetMinidumpFileNameA(const char *pszMinidumpFileName);
+
+
+// Also write a minidump to the given file on an unhandled exception.
+// The file name is encoded as Unicode wide characters.
+//
+// See ExcHndlSetMinidumpFileNameA.
+EXTERN_C BOOL APIENTRY
+ExcHndlSetMinidumpFileNameW(const WCHAR *pszMinidumpFileName);

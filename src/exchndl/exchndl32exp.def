@@ -4,3 +4,6 @@ EXPORTS
     ExcHndlInit = ExcHndlInit@0
     ExcHndlSetLogFileNameA = ExcHndlSetLogFileNameA@4
     ExcHndlSetLogFileNameW = ExcHndlSetLogFileNameW@4
+    ExcHndlSetMinidumpFileNameA = ExcHndlSetMinidumpFileNameA@4
+    ExcHndlSetMinidumpFileNameW = ExcHndlSetMinidumpFileNameW@4
+    ExcHndlWriteMinidumpW = ExcHndlWriteMinidumpW@16

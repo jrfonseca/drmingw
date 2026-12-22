@@ -32,14 +32,17 @@
 
 #include "symbols.h"
 #include "log.h"
+#include "minidump.h"
 #include "outdbg.h"
 #include "package_version.h"
 
 
 // Declare the static variables
+static HINSTANCE g_hInstance = nullptr;
 static BOOL g_bHandlerSet = FALSE;
 static LPTOP_LEVEL_EXCEPTION_FILTER g_prevExceptionFilter = nullptr;
 static std::wstring g_szLogFileName = L"";
+static std::wstring g_szMinidumpFileName = L"";
 static HANDLE g_hReportFile = nullptr;
 static BOOL g_bOwnReportFile = FALSE;
 
@@ -198,8 +201,106 @@ GenerateExceptionReport(PEXCEPTION_POINTERS pExceptionInfo)
     }
 
     lprintf(L"DrMingw " PACKAGE_VERSION "\n");
+}
 
-    lprintf(L"\n");
+
+static std::wstring
+getModuleFileName(HMODULE hModule)
+{
+    DWORD nSize = MAX_PATH;
+    std::vector<WCHAR> path(nSize);
+    DWORD dwRet;
+    while ((dwRet = GetModuleFileNameW(hModule, path.data(), nSize)) == nSize) {
+        nSize *= 2;
+        path.resize(nSize);
+    }
+    return std::wstring(path.data(), dwRet);
+}
+
+
+// Write a minidump of this process from a helper process, as the heap and
+// locks of a crashed process can't be trusted.  The helper is rundll32.exe,
+// running ExcHndlWriteMinidumpW from this same DLL, and it reports to the same
+// report file, through a duplicate of its handle.
+static void
+WriteMinidumpFromHelper(PEXCEPTION_POINTERS pExceptionInfo)
+{
+    // The helper inherits our working directory, but a full path makes the
+    // report clearer
+    std::wstring dumpPath = g_szMinidumpFileName;
+    DWORD nSize = GetFullPathNameW(g_szMinidumpFileName.c_str(), 0, nullptr, nullptr);
+    if (nSize) {
+        std::vector<WCHAR> fullPath(nSize);
+        DWORD dwRet = GetFullPathNameW(g_szMinidumpFileName.c_str(), nSize, fullPath.data(),
+                                       nullptr);
+        if (dwRet && dwRet < nSize) {
+            dumpPath.assign(fullPath.data(), dwRet);
+        }
+    }
+
+    // In a WOW64 process, System32 is redirected to SysWOW64, so rundll32.exe
+    // matches our bitness
+    WCHAR szSystemDir[MAX_PATH];
+    UINT uRet = GetSystemDirectoryW(szSystemDir, _countof(szSystemDir));
+    if (!uRet || uRet >= _countof(szSystemDir)) {
+        lprintf(L"error: failed to get the system directory (0x%08lx)\n", GetLastError());
+        return;
+    }
+
+    // rundll32 looks for the entry point with a W suffix first, and passes
+    // it a wide command line, so the suffix must be left out here.
+    WCHAR szArgs[128];
+    swprintf(szArgs, _countof(szArgs), L",ExcHndlWriteMinidump %lu %lu %I64x %I64x ",
+             GetCurrentProcessId(), GetCurrentThreadId(), (ULONG64)(UINT_PTR)pExceptionInfo,
+             (ULONG64)(UINT_PTR)g_hReportFile);
+
+    std::wstring dllPath = getModuleFileName(g_hInstance);
+
+    // Windows doesn't look for a DLL's imports (mgwhelp.dll) in its own
+    // directory, so start the helper there
+    std::wstring dllDir = dllPath.substr(0, dllPath.find_last_of(L"\\/") + 1);
+
+    std::wstring commandLine;
+    commandLine += L'"';
+    commandLine += szSystemDir;
+    commandLine += L"\\rundll32.exe\" \"";
+    commandLine += dllPath;
+    commandLine += L'"';
+    commandLine += szArgs;
+    commandLine += dumpPath;
+    std::vector<WCHAR> commandLineBuf(commandLine.begin(), commandLine.end());
+    commandLineBuf.push_back(L'\0');
+
+    // rundll32 exits successfully even when it fails to run the helper, so
+    // tell whether it did by whether the file is there afterwards
+    DeleteFileW(dumpPath.c_str());
+
+    STARTUPINFOW StartupInfo = {};
+    StartupInfo.cb = sizeof StartupInfo;
+    PROCESS_INFORMATION ProcessInfo = {};
+    if (!CreateProcessW(nullptr, commandLineBuf.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, dllDir.empty() ? nullptr : dllDir.c_str(),
+                        &StartupInfo, &ProcessInfo)) {
+        lprintf(L"error: failed to start minidump helper (0x%08lx)\n", GetLastError());
+        return;
+    }
+    CloseHandle(ProcessInfo.hThread);
+
+    const DWORD dwTimeout = 10 * 60 * 1000;
+    if (WaitForSingleObject(ProcessInfo.hProcess, dwTimeout) != WAIT_OBJECT_0) {
+        TerminateProcess(ProcessInfo.hProcess, ERROR_TIMEOUT);
+        WaitForSingleObject(ProcessInfo.hProcess, 5000);
+        DeleteFileW(dumpPath.c_str());
+        lprintf(L"error: minidump helper timed out\n");
+    } else {
+        DWORD dwExitCode = 0;
+        if (GetExitCodeProcess(ProcessInfo.hProcess, &dwExitCode) && dwExitCode != 0) {
+            lprintf(L"error: minidump helper failed (0x%08lx)\n", dwExitCode);
+        } else if (GetFileAttributesW(dumpPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            lprintf(L"error: minidump helper failed to run\n");
+        }
+    }
+    CloseHandle(ProcessInfo.hProcess);
 }
 
 #include <stdio.h>
@@ -235,6 +336,14 @@ TopLevelExceptionFilter(PEXCEPTION_POINTERS pExceptionInfo)
             SetFilePointer(g_hReportFile, 0, 0, FILE_END);
 
             GenerateExceptionReport(pExceptionInfo);
+        }
+
+        if (!g_szMinidumpFileName.empty()) {
+            WriteMinidumpFromHelper(pExceptionInfo);
+        }
+
+        if (g_hReportFile) {
+            lprintf(L"\n");
 
             FlushFileBuffers(g_hReportFile);
         }
@@ -354,6 +463,103 @@ ExcHndlSetLogFileNameW(const WCHAR *pszLogFileName)
 }
 
 
+BOOL APIENTRY
+ExcHndlSetMinidumpFileNameA(const char *pszMinidumpFileName)
+{
+    if (!pszMinidumpFileName) {
+        g_szMinidumpFileName.clear();
+        return TRUE;
+    }
+    int nSize = MultiByteToWideChar(CP_ACP, 0, pszMinidumpFileName, -1, nullptr, 0);
+    if (nSize <= 0) {
+        return FALSE;
+    }
+    std::vector<WCHAR> wideMinidumpFileName(nSize);
+    MultiByteToWideChar(CP_ACP, 0, pszMinidumpFileName, -1, &wideMinidumpFileName[0], nSize);
+    g_szMinidumpFileName = &wideMinidumpFileName[0];
+    return TRUE;
+}
+
+
+BOOL APIENTRY
+ExcHndlSetMinidumpFileNameW(const WCHAR *pszMinidumpFileName)
+{
+    if (!pszMinidumpFileName) {
+        g_szMinidumpFileName.clear();
+        return TRUE;
+    }
+    g_szMinidumpFileName = pszMinidumpFileName;
+    return TRUE;
+}
+
+
+static LONG WINAPI
+HelperExceptionFilter(PEXCEPTION_POINTERS pExceptionInfo)
+{
+    // Terminate with the exception code, for the crashed process to report
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+
+// rundll32.exe entry point of the helper process started by
+// WriteMinidumpFromHelper, whose command line is
+//
+//   <process id> <thread id> <EXCEPTION_POINTERS address> <report handle> <minidump path>
+//
+// with the addresses and handles in hexadecimal.  It exits with 0 on success.
+EXTERN_C void CALLBACK
+ExcHndlWriteMinidumpW(HWND hWnd, HINSTANCE hInstance, LPWSTR lpszCmdLine, int nCmdShow);
+
+void CALLBACK
+ExcHndlWriteMinidumpW(HWND hWnd, HINSTANCE hInstance, LPWSTR lpszCmdLine, int nCmdShow)
+{
+    // Loading this DLL installed our exception filter in rundll32 too.  Should
+    // the helper crash, end it quietly, rather than having it start another
+    // helper, or the JIT debugger.
+    CleanupHandler();
+    SetUnhandledExceptionFilter(HelperExceptionFilter);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+
+    wchar_t *p = lpszCmdLine;
+    DWORD dwProcessId = wcstoul(p, &p, 10);
+    DWORD dwThreadId = wcstoul(p, &p, 10);
+    ULONG64 ullExceptionPointers = wcstoull(p, &p, 16);
+    ULONG64 ullReportFile = wcstoull(p, &p, 16);
+    while (*p == L' ') {
+        ++p;
+    }
+    if (!dwProcessId || !dwThreadId || !ullExceptionPointers || !*p) {
+        ExitProcess(ERROR_INVALID_PARAMETER);
+    }
+
+    HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ |
+                                      PROCESS_DUP_HANDLE,
+                                  FALSE, dwProcessId);
+    if (!hProcess) {
+        ExitProcess(GetLastError());
+    }
+
+    HANDLE hReportFile = nullptr;
+    if (ullReportFile &&
+        DuplicateHandle(hProcess, (HANDLE)(UINT_PTR)ullReportFile, GetCurrentProcess(),
+                        &hReportFile, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        g_hReportFile = hReportFile;
+        g_bOwnReportFile = TRUE;
+    }
+
+    MINIDUMP_EXCEPTION_INFORMATION ExceptionParam;
+    ExceptionParam.ThreadId = dwThreadId;
+    ExceptionParam.ExceptionPointers = (PEXCEPTION_POINTERS)(UINT_PTR)ullExceptionPointers;
+    ExceptionParam.ClientPointers = TRUE;
+
+    BOOL bSuccess = WriteMinidump(p, hProcess, dwProcessId, &ExceptionParam, FALSE);
+
+    CloseHandle(hProcess);
+
+    ExitProcess(bSuccess ? 0 : 1);
+}
+
+
 EXTERN_C BOOL APIENTRY
 DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID lpvReserved);
 
@@ -362,6 +568,7 @@ DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID lpvReserved)
 {
     switch (dwReason) {
     case DLL_PROCESS_ATTACH:
+        g_hInstance = hInstance;
         Setup();
         if (lpvReserved == nullptr) {
             SetupHandler();
