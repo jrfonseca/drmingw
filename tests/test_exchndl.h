@@ -29,6 +29,7 @@
 
 #include "macros.h"
 #include "tap.h"
+#include "minidump_check.h"
 
 
 static LPTOP_LEVEL_EXCEPTION_FILTER g_prevExceptionFilter = NULL;
@@ -57,7 +58,8 @@ g_szPatterns[] = {
     " Writing to location 00000000",
 #endif
     g_szExceptionFunctionPattern,
-    g_szExceptionLinePattern
+    g_szExceptionLinePattern,
+    "info: minidump written to ",
 };
 
 
@@ -81,13 +83,19 @@ main(int argc, char **argv)
 
 #if !TEST_UNICODE
     const char *szReport = PROG_NAME ".RPT";
+    const char *szMinidump = PROG_NAME ".dmp";
+    const WCHAR *szMinidumpW = L"" PROG_NAME ".dmp";
 
     DeleteFileA(szReport);
+    DeleteFileA(szMinidump);
 #else
     // Add additional unicode wide characters to the name to test this behavior
     const WCHAR *szReport = PROG_NAME L"_ぬるぽ.RPT";
+    const WCHAR *szMinidump = PROG_NAME L"_ぬるぽ.dmp";
+    const WCHAR *szMinidumpW = szMinidump;
 
     DeleteFileW(szReport);
+    DeleteFileW(szMinidump);
 #endif // !TEST_UNICODE
 
     g_prevExceptionFilter = SetUnhandledExceptionFilter(topLevelExceptionHandler);
@@ -99,9 +107,15 @@ main(int argc, char **argv)
 #if !TEST_UNICODE
     ok = ExcHndlSetLogFileNameA(szReport);
     test_line(ok, "ExcHndlSetLogFileNameA(\"%s\")", szReport);
+
+    ok = ExcHndlSetMinidumpFileNameA(szMinidump);
+    test_line(ok, "ExcHndlSetMinidumpFileNameA(\"%s\")", szMinidump);
 #else
     ok = ExcHndlSetLogFileNameW(szReport);
     test_line(ok, "ExcHndlSetLogFileNameW(\"%S\")", szReport);
+
+    ok = ExcHndlSetMinidumpFileNameW(szMinidump);
+    test_line(ok, "ExcHndlSetMinidumpFileNameW(\"%S\")", szMinidump);
 #endif // !TEST_UNICODE
 
 #else
@@ -128,6 +142,20 @@ main(int argc, char **argv)
 
     ok = pfnSetLogFileNameA(szReport);
     test_line(ok, "ExcHndlSetLogFileNameA(\"%s\")", szReport);
+
+    test_line(!GetProcAddress(hModule, "ExcHndlSetMinidumpFileNameA@4"), "!GetProcAddress(\"ExcHndlSetMinidumpFileNameA@4\")");
+
+    typedef BOOL (APIENTRY * PFN_SETMINIDUMPFILENAMEA)(const char *pszMinidumpFileName);
+    PFN_SETMINIDUMPFILENAMEA pfnSetMinidumpFileNameA = (PFN_SETMINIDUMPFILENAMEA)GetProcAddress(hModule, "ExcHndlSetMinidumpFileNameA");
+    ok = pfnSetMinidumpFileNameA != NULL;
+    test_line(ok, "GetProcAddress(\"ExcHndlSetMinidumpFileNameA\")");
+    if (!ok) {
+        test_diagnostic_last_error();
+        test_exit();
+    }
+
+    ok = pfnSetMinidumpFileNameA(szMinidump);
+    test_line(ok, "ExcHndlSetMinidumpFileNameA(\"%s\")", szMinidump);
 #else
     test_line(!GetProcAddress(hModule, "ExcHndlSetLogFileNameW@4"), "!GetProcAddress(\"ExcHndlSetLogFileNameW@4\")");
 
@@ -142,6 +170,20 @@ main(int argc, char **argv)
 
     ok = pfnSetLogFileNameW(szReport);
     test_line(ok, "ExcHndlSetLogFileNameW(\"%S\")", szReport);
+
+    test_line(!GetProcAddress(hModule, "ExcHndlSetMinidumpFileNameW@4"), "!GetProcAddress(\"ExcHndlSetMinidumpFileNameW@4\")");
+
+    typedef BOOL (APIENTRY * PFN_SETMINIDUMPFILENAMEW)(const WCHAR *pszMinidumpFileName);
+    PFN_SETMINIDUMPFILENAMEW pfnSetMinidumpFileNameW = (PFN_SETMINIDUMPFILENAMEW)GetProcAddress(hModule, "ExcHndlSetMinidumpFileNameW");
+    ok = pfnSetMinidumpFileNameW != NULL;
+    test_line(ok, "GetProcAddress(\"ExcHndlSetMinidumpFileNameW\")");
+    if (!ok) {
+        test_diagnostic_last_error();
+        test_exit();
+    }
+
+    ok = pfnSetMinidumpFileNameW(szMinidump);
+    test_line(ok, "ExcHndlSetMinidumpFileNameW(\"%S\")", szMinidump);
 #endif // !TEST_UNICODE
 
 #endif // !DYNAMIC
@@ -204,6 +246,8 @@ main(int argc, char **argv)
 
         fclose(fp);
     }
+
+    checkMinidump(szMinidumpW, true);
 
     test_exit();
 }

@@ -79,6 +79,7 @@
 #include <dbghelp.h> // declarations only
 
 #include "resource.h" // drmingw's
+#include "minidump_check.h"
 
 
 #define TIMEOUT_MS 60000
@@ -467,79 +468,6 @@ readUtf16File(const wchar_t *szFileName)
         CloseHandle(hFile);
     }
     return text;
-}
-
-
-// MINIDUMP_SIGNATURE, which MinGW defines as a multi-character constant
-static const ULONG32 MDMP_SIGNATURE = 0x504d444d;
-
-
-// Check a minidump saved by drmingw has the child's exception and drmingw's
-// comment, returning false if it can't be read (yet).
-static bool
-checkMinidump(const wchar_t *szFileName, bool bReport)
-{
-    HANDLE hFile = CreateFileW(szFileName, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                               FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hFile == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    DWORD dwSize = GetFileSize(hFile, NULL);
-    HANDLE hMapping = dwSize && dwSize != INVALID_FILE_SIZE
-                          ? CreateFileMappingW(hFile, NULL, PAGE_READONLY, 0, 0, NULL)
-                          : NULL;
-    const BYTE *pBase = NULL;
-    if (hMapping) {
-        pBase = static_cast<const BYTE *>(MapViewOfFile(hMapping, FILE_MAP_READ, 0, 0, 0));
-    }
-
-    bool bHeader = false;
-    const MINIDUMP_EXCEPTION_STREAM *pException = NULL;
-    std::string comment;
-    if (pBase && dwSize >= sizeof(MINIDUMP_HEADER)) {
-        const MINIDUMP_HEADER *pHeader = reinterpret_cast<const MINIDUMP_HEADER *>(pBase);
-        bHeader = pHeader->Signature == MDMP_SIGNATURE &&
-                  (ULONG64)pHeader->StreamDirectoryRva +
-                          (ULONG64)pHeader->NumberOfStreams * sizeof(MINIDUMP_DIRECTORY) <=
-                      dwSize;
-        for (ULONG32 i = 0; bHeader && i < pHeader->NumberOfStreams; ++i) {
-            const MINIDUMP_DIRECTORY *pDir = reinterpret_cast<const MINIDUMP_DIRECTORY *>(
-                                                 pBase + pHeader->StreamDirectoryRva) +
-                                             i;
-            const MINIDUMP_LOCATION_DESCRIPTOR &loc = pDir->Location;
-            if ((ULONG64)loc.Rva + loc.DataSize > dwSize) {
-                continue;
-            }
-            if (pDir->StreamType == ExceptionStream &&
-                loc.DataSize >= sizeof(MINIDUMP_EXCEPTION_STREAM)) {
-                pException = reinterpret_cast<const MINIDUMP_EXCEPTION_STREAM *>(pBase + loc.Rva);
-            } else if (pDir->StreamType == CommentStreamA) {
-                comment.assign(reinterpret_cast<const char *>(pBase + loc.Rva), loc.DataSize);
-            }
-        }
-    }
-
-    bool ok = bHeader;
-    if (bReport) {
-        test_line(bHeader, "minidump header (%lu bytes)", dwSize);
-        test_line(pException != NULL, "minidump exception stream");
-        if (pException) {
-            DWORD dwCode = pException->ExceptionRecord.ExceptionCode;
-            test_line(dwCode == EXCEPTION_ACCESS_VIOLATION, "minidump exception code 0x%lx",
-                      dwCode);
-        }
-        test_line(comment.find("Dump generated with DrMingw") != std::string::npos,
-                  "minidump comment");
-    }
-
-    if (pBase) {
-        UnmapViewOfFile(pBase);
-    }
-    if (hMapping) {
-        CloseHandle(hMapping);
-    }
-    CloseHandle(hFile);
-    return ok;
 }
 
 
