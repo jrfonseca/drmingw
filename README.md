@@ -118,6 +118,8 @@ You can use ExcHndl by:
 
   * you can also override the report location by invoking the exported `ExcHndlSetLogFileNameA`/`ExcHndlSetLogFileNameW` entry-point.
 
+  * you can also have a minidump written on each crash, which WinDbg or LLDB can open, by invoking the exported `ExcHndlSetMinidumpFileNameA`/`ExcHndlSetMinidumpFileNameW` entry-point.  As a crashed process can't reliably dump itself, the minidump is written by a helper process (`rundll32.exe` running `exchndl.dll`), and the outcome is logged in the report.
+
 Note that currently [only unhandled exceptions on the thread which called ExcHndlInit() which be caught and logged](https://github.com/jrfonseca/drmingw/issues/54).
 
 ### Example
