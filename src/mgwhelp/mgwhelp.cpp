@@ -837,6 +837,41 @@ MgwSymCleanup(HANDLE hProcess)
 }
 
 
+static void
+mgwhelp_module_unload(HANDLE hProcess, DWORD64 BaseOfDll)
+{
+    struct mgwhelp_process *process = mgwhelp_process_lookup(hProcess);
+    if (!process) {
+        return;
+    }
+
+    for (struct mgwhelp_module **link = &process->modules; *link; link = &(*link)->next) {
+        struct mgwhelp_module *module = *link;
+        if (module->Base == BaseOfDll) {
+            *link = module->next;
+            mgwhelp_module_destroy(module);
+            return;
+        }
+    }
+}
+
+
+BOOL WINAPI
+MgwSymUnloadModule64(HANDLE hProcess, DWORD64 BaseOfDll)
+{
+    mgwhelp_module_unload(hProcess, BaseOfDll);
+    return SymUnloadModule64(hProcess, BaseOfDll);
+}
+
+
+BOOL WINAPI
+MgwSymUnloadModule(HANDLE hProcess, DWORD BaseOfDll)
+{
+    mgwhelp_module_unload(hProcess, BaseOfDll);
+    return SymUnloadModule(hProcess, BaseOfDll);
+}
+
+
 // Unicode stubs
 
 

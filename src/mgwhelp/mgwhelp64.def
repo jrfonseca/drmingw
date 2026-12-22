@@ -102,6 +102,6 @@ EXPORTS
 	SymSetSearchPathW
 	SymUnDName
 	SymUnDName64
-	SymUnloadModule
-	SymUnloadModule64
+	SymUnloadModule = MgwSymUnloadModule
+	SymUnloadModule64 = MgwSymUnloadModule64
 	WinDbgExtensionDllInit

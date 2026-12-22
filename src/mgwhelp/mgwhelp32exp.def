@@ -103,7 +103,7 @@ EXPORTS
 	SymSetSearchPathW = SymSetSearchPathW@8
 	SymUnDName = SymUnDName@12
 	SymUnDName64 = SymUnDName64@12
-	SymUnloadModule = SymUnloadModule@8
-	SymUnloadModule64 = SymUnloadModule64@12
+	SymUnloadModule = MgwSymUnloadModule@8
+	SymUnloadModule64 = MgwSymUnloadModule64@12
 	UnmapDebugInformation = UnmapDebugInformation@4
 	WinDbgExtensionDllInit = WinDbgExtensionDllInit@12

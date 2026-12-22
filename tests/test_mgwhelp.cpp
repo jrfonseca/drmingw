@@ -235,6 +235,37 @@ loadModule(HANDLE hProcess, HMODULE hModule)
 
 
 
+// Whether nothing else has the file open, so that it can be overwritten.
+static bool
+isUnlocked(const char *szFileName)
+{
+    HANDLE hFile = CreateFileA(szFileName, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    CloseHandle(hFile);
+    return true;
+}
+
+
+// Load a copy of this executable, which the loader doesn't hold, at an
+// address no other module is at.
+static bool
+loadCopy(HANDLE hProcess, const char *szCopy, PVOID pBase)
+{
+    DWORD64 BaseOfDll = (DWORD64)(UINT_PTR)pBase;
+    DWORD64 dwRet = SymLoadModuleEx(hProcess, NULL, szCopy, NULL, BaseOfDll, 0, NULL, 0);
+    bool ok = dwRet == BaseOfDll;
+    test_line(ok, "SymLoadModuleEx(\"%s\")", szCopy);
+    if (!ok) {
+        test_diagnostic_last_error();
+    }
+    return ok;
+}
+
+
+
 static const DWORD foo_line = __LINE__; static int foo(int a, int b) {
     return a * b;
 }
@@ -324,6 +355,20 @@ main(int argc, char **argv)
     // Don't invade the process, but load the modules we look up in ourselves,
     // so that every lookup below uses the modules that MgwSymLoadModuleEx
     // registered.
+    char szSelf[MAX_PATH];
+    GetModuleFileNameA(NULL, szSelf, _countof(szSelf));
+    char szCopy[MAX_PATH];
+    char szTempPath[MAX_PATH];
+    GetTempPathA(_countof(szTempPath), szTempPath);
+    _snprintf(szCopy, _countof(szCopy), "%stest_mgwhelp_%lu.exe", szTempPath,
+              GetCurrentProcessId());
+    szCopy[_countof(szCopy) - 1] = '\0';
+    ok = CopyFileA(szSelf, szCopy, FALSE) != FALSE;
+    test_line(ok, "CopyFileA(\"%s\")", szCopy);
+    if (!ok) {
+        test_diagnostic_last_error();
+    }
+
     ok = SymInitialize(hProcess, "", FALSE);
     test_line(ok, "SymInitialize()");
     if (!ok) {
@@ -410,12 +455,32 @@ main(int argc, char **argv)
                              "std::__1::basic_string<char, std::__1::char_traits<char>, "
                              "std::__1::allocator<char>>::basic_string[abi:ne210106]<0>(char const*)");
 
+        // Modules release their file once unloaded
+        PVOID pBase = VirtualAlloc(NULL, pNtHeaders->OptionalHeader.SizeOfImage, MEM_RESERVE,
+                                   PAGE_NOACCESS);
+        bool bLoaded = loadCopy(hProcess, szCopy, pBase);
+        if (bLoaded) {
+            ok = SymUnloadModule64(hProcess, (DWORD64)(UINT_PTR)pBase);
+            test_line(ok, "SymUnloadModule64()");
+            test_line(isUnlocked(szCopy), "module file released by SymUnloadModule64");
+        }
+
+        // Or once cleaned up
+        bLoaded = loadCopy(hProcess, szCopy, pBase);
+
         ok = SymCleanup(hProcess);
         test_line(ok, "SymCleanup()");
         if (!ok) {
             test_diagnostic_last_error();
         }
+
+        if (bLoaded) {
+            test_line(isUnlocked(szCopy), "module file released by SymCleanup");
+        }
+        VirtualFree(pBase, 0, MEM_RELEASE);
     }
+
+    DeleteFileA(szCopy);
 
     test_exit();
 }
