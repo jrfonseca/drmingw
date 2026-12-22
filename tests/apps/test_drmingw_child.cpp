@@ -135,8 +135,9 @@ jitFilter(PEXCEPTION_POINTERS pExceptionInfo)
         ExitProcess(EXIT_FAILURE);
     }
     if (g_bJitDebugInfo) {
-        // drmingw reports the exception from the JIT debug info, and
-        // terminates this process, before letting it run again.
+        // drmingw reports the exception from the JIT debug info, and holds
+        // this process until it exits, then terminates it, before letting it
+        // run again.
         WaitForSingleObject(pi.hProcess, TIMEOUT_MS);
         fprintf(stderr, "child: drmingw didn't terminate this process\n");
         ExitProcess(EXIT_FAILURE);
@@ -150,8 +151,8 @@ jitFilter(PEXCEPTION_POINTERS pExceptionInfo)
     // Instead re-execute the faulting instruction: now that a debugger is
     // attached, the exception goes to drmingw as first chance, and, since
     // UnhandledExceptionFilter returns EXCEPTION_CONTINUE_SEARCH when it
-    // detects a debugger, as second chance too, whereupon drmingw terminates
-    // this process.
+    // detects a debugger, as second chance too, whereupon drmingw holds this
+    // process until it exits, then terminates it.
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
@@ -203,7 +204,7 @@ resumeThread(void)
         return EXIT_FAILURE;
     }
 
-    // drmingw terminates this process once the thread crashes
+    // drmingw terminates this process, once it exits, after the thread crashes
     WaitForSingleObject(hThread, TIMEOUT_MS);
     fprintf(stderr, "child: thread was not resumed, or survived the fault\n");
     return EXIT_FAILURE;

@@ -23,6 +23,7 @@
 #include <commdlg.h>
 #include <richedit.h>
 
+#include "debugger.h"
 #include "errmsg.h"
 #include "resource.h"
 #include "dialog.h"
@@ -61,6 +62,30 @@ appendText(LPCWSTR szText)
     wchar_t *szBuf = wcsdup(szText);
     PostMessage(g_hWnd, WM_USER_APPEND_TEXT, (WPARAM)0, (LPARAM)szBuf);
 } // NOLINT(clang-analyzer-unix.Malloc): szBuf is freed in WndProc
+
+
+static BOOL
+promptSaveFileName(HWND hwnd,
+                   LPCWSTR lpstrFilter,
+                   LPCWSTR lpstrDefExt,
+                   wchar_t szFileName[MAX_PATH])
+{
+    OPENFILENAMEW ofn;
+
+    ZeroMemory(&ofn, sizeof(ofn));
+    szFileName[0] = 0;
+
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd;
+    ofn.lpstrFilter = lpstrFilter;
+    ofn.lpstrFile = szFileName;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = lpstrDefExt;
+
+    ofn.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_OVERWRITEPROMPT;
+
+    return GetSaveFileNameW(&ofn);
+}
 
 
 static LRESULT CALLBACK
@@ -133,28 +158,19 @@ WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
         if (wParam != SIZE_MINIMIZED)
             MoveWindow(GetDlgItem(hwnd, IDC_MESSAGE), 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
         break;
+    case WM_INITMENUPOPUP:
+        EnableMenuItem((HMENU)wParam, CM_FILE_SAVE_MINIDUMP_AS,
+                       MF_BYCOMMAND | (DebugIsHolding() ? MF_ENABLED : MF_GRAYED));
+        break;
     case WM_SETFOCUS:
         SetFocus(GetDlgItem(hwnd, IDC_MESSAGE));
         break;
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
         case CM_FILE_SAVE_LOG_AS: {
-            OPENFILENAMEW ofn;
             wchar_t szFileName[MAX_PATH];
-
-            ZeroMemory(&ofn, sizeof(ofn));
-            szFileName[0] = 0;
-
-            ofn.lStructSize = sizeof(ofn);
-            ofn.hwndOwner = hwnd;
-            ofn.lpstrFilter = L"Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0\0";
-            ofn.lpstrFile = szFileName;
-            ofn.nMaxFile = MAX_PATH;
-            ofn.lpstrDefExt = L"txt";
-
-            ofn.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_OVERWRITEPROMPT;
-
-            if (GetSaveFileNameW(&ofn)) {
+            if (promptSaveFileName(hwnd, L"Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0\0",
+                                   L"txt", szFileName)) {
                 HANDLE hFile;
                 BOOL bSuccess = FALSE;
 
@@ -180,6 +196,26 @@ WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
 
                 if (!bSuccess)
                     MessageBoxW(hwnd, L"Save file failed.", L"Error", MB_OK | MB_ICONEXCLAMATION);
+            }
+            break;
+        }
+        case CM_FILE_SAVE_MINIDUMP_AS: {
+            if (!DebugIsHolding()) {
+                MessageBoxW(hwnd, L"No crashed process to dump.", L"Error",
+                            MB_OK | MB_ICONEXCLAMATION);
+                break;
+            }
+            wchar_t szFileName[MAX_PATH];
+            if (promptSaveFileName(hwnd,
+                                   L"Minidump Files (*.dmp)\0*.dmp\0All Files (*.*)\0*.*\0\0",
+                                   L"dmp", szFileName)) {
+                HCURSOR hPrevCursor = SetCursor(LoadCursor(NULL, IDC_WAIT));
+                BOOL bSuccess = DebugWriteMinidump(szFileName);
+                SetCursor(hPrevCursor);
+                if (!bSuccess) {
+                    MessageBoxW(hwnd, L"Save minidump failed.", L"Error",
+                                MB_OK | MB_ICONEXCLAMATION);
+                }
             }
             break;
         }

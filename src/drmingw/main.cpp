@@ -204,7 +204,7 @@ getProcessIdByName(const wchar_t *szProcessName)
 }
 
 
-static void
+static unsigned __stdcall
 debugThread(void *arg)
 {
     DWORD dwProcessId = (DWORD)(UINT_PTR)arg;
@@ -212,7 +212,7 @@ debugThread(void *arg)
     // attach debuggee
     if (!DebugActiveProcess(dwProcessId)) {
         ErrorMessageBox(L"DebugActiveProcess: %ls", LastErrorMessage());
-        return;
+        return 0;
     }
 
     setDumpCallback(appendText);
@@ -220,6 +220,7 @@ debugThread(void *arg)
     SetSymOptions(debugOptions.debug_flag);
 
     DebugMainLoop();
+    return 0;
 }
 
 
@@ -409,9 +410,27 @@ wmain(int argc, wchar_t **argv)
 
         createDialog();
 
-        _beginthread(debugThread, 0, (void *)(UINT_PTR)dwProcessId);
+        // Hold the debuggee once it crashes, for minidumps to be saved, until
+        // the window is closed.
+        debugOptions.hold = true;
+        HANDLE hThread = (HANDLE)_beginthreadex(nullptr, 0, debugThread,
+                                                (void *)(UINT_PTR)dwProcessId, 0, nullptr);
 
-        return mainLoop();
+        int ret = mainLoop();
+
+        // Let the debugger terminate a held debuggee, with its exception code
+        // as exit code, rather than having it killed on our exit.  A debuggee
+        // which isn't held is still killed, as before.
+        BOOL bHolding = DebugIsHolding();
+        DebugReleaseProcess();
+        if (hThread) {
+            if (bHolding) {
+                WaitForSingleObject(hThread, 10000);
+            }
+            CloseHandle(hThread);
+        }
+
+        return ret;
     } else {
         help();
     }

@@ -23,8 +23,9 @@
  *   test_drmingw.exe [--no-ui] <path/to/test_drmingw_child.exe> <path/to/drmingw.exe>
  *
  * spawns the child (see tests/apps/test_drmingw_child.cpp), which crashes and
- * launches drmingw to attach to itself, waits for drmingw to terminate it,
- * then locates drmingw's window, and checks the stack trace it shows.
+ * launches drmingw to attach to itself, then locates drmingw's window, checks
+ * the stack trace it shows, and that drmingw holds the child until it exits
+ * (File > Exit), whereupon it terminates the child.
  *
  * Unless --no-ui is given, it then drives the Select All, Save Log As, About and
  * Exit menu commands.  These don't depend on the debuggee, so needn't be
@@ -165,6 +166,19 @@ waitForWindow(DWORD dwProcessId, const wchar_t *szClassName,
         Sleep(100);
     } while (GetTickCount() - dwStart < TIMEOUT_MS);
     return NULL;
+}
+
+
+// The window may be found while still being created, before its controls are.
+static HWND
+waitForDlgItem(HWND hWnd, int nId)
+{
+    HWND hItem;
+    DWORD dwStart = GetTickCount();
+    while (!(hItem = GetDlgItem(hWnd, nId)) && GetTickCount() - dwStart < TIMEOUT_MS) {
+        Sleep(100);
+    }
+    return hItem;
 }
 
 
@@ -537,11 +551,20 @@ dismissDialog(HWND hDlg, int nId, unsigned *pAttempts = NULL)
 }
 
 
+static void
+testMenus(DWORD dwDrMingwProcessId,
+          HANDLE hDrMingwProcess,
+          HWND hWnd,
+          HWND hEdit,
+          const std::wstring &text);
+
+
 // Check drmingw's window shows the given number of dumps of the child's
-// exception.
+// exception, then exit it.
 static void
 testWindow(DWORD dwDrMingwProcessId,
            HANDLE hDrMingwProcess,
+           HANDLE hChildProcess,
            bool bUi,
            size_t nExceptions,
            bool bJitDebugInfo,
@@ -559,7 +582,7 @@ testWindow(DWORD dwDrMingwProcessId,
     GetWindowTextW(hWnd, szTitle, _countof(szTitle));
     test_line(wcscmp(szTitle, L"Dr. Mingw") == 0, "window title \"%ls\"", szTitle);
 
-    HWND hEdit = GetDlgItem(hWnd, IDC_MESSAGE);
+    HWND hEdit = waitForDlgItem(hWnd, IDC_MESSAGE);
     test_line(hEdit != NULL, "GetDlgItem(IDC_MESSAGE)");
     if (!hEdit) {
         return;
@@ -603,9 +626,35 @@ testWindow(DWORD dwDrMingwProcessId,
         test_line(ok, "stack trace from the JIT debug info's context");
     }
 
-    if (!bUi) {
-        return;
+    // The child is held, rather than terminated, until drmingw exits
+    ok = WaitForSingleObject(hChildProcess, 0) == WAIT_TIMEOUT;
+    test_line(ok, "child held");
+
+    if (bUi) {
+        testMenus(dwDrMingwProcessId, hDrMingwProcess, hWnd, hEdit, text);
     }
+
+    // File > Exit
+    PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_EXIT, 0), 0);
+    ok = WaitForSingleObject(hDrMingwProcess, TIMEOUT_MS) == WAIT_OBJECT_0;
+    test_line(ok, "drmingw exited");
+    if (ok) {
+        DWORD dwExitCode = STILL_ACTIVE;
+        GetExitCodeProcess(hDrMingwProcess, &dwExitCode);
+        test_line(dwExitCode == 0, "drmingw exit code 0x%lx", dwExitCode);
+    }
+}
+
+
+// Drive the menu commands which don't depend on the debuggee
+static void
+testMenus(DWORD dwDrMingwProcessId,
+          HANDLE hDrMingwProcess,
+          HWND hWnd,
+          HWND hEdit,
+          const std::wstring &text)
+{
+    bool ok;
 
     // Edit > Select All
     SendMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_EDIT_SELECTALL, 0), 0);
@@ -671,16 +720,6 @@ testWindow(DWORD dwDrMingwProcessId,
         unsigned attempts = 0;
         ok = dismissDialog(hAbout, IDOK, &attempts);
         test_line(ok, "about dialog dismissed (%u attempts)", attempts);
-    }
-
-    // File > Exit
-    PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_EXIT, 0), 0);
-    ok = WaitForSingleObject(hDrMingwProcess, TIMEOUT_MS) == WAIT_OBJECT_0;
-    test_line(ok, "drmingw exited");
-    if (ok) {
-        DWORD dwExitCode = STILL_ACTIVE;
-        GetExitCodeProcess(hDrMingwProcess, &dwExitCode);
-        test_line(dwExitCode == 0, "drmingw exit code 0x%lx", dwExitCode);
     }
 }
 
@@ -842,15 +881,9 @@ testAttachByName(const wchar_t *szChild, const wchar_t *szDrMingw)
         if (spawn(szDrMingw, szArgs, &pi)) {
             HWND hWnd = waitForWindow(pi.dwProcessId, L"DrMingw");
             test_line(hWnd != NULL, "drmingw window");
-            // The window may be found while still being created, before its
-            // edit control is.
             HWND hEdit = NULL;
             if (hWnd) {
-                DWORD dwStart = GetTickCount();
-                while (!(hEdit = GetDlgItem(hWnd, IDC_MESSAGE)) &&
-                       GetTickCount() - dwStart < TIMEOUT_MS) {
-                    Sleep(100);
-                }
+                hEdit = waitForDlgItem(hWnd, IDC_MESSAGE);
                 test_line(hEdit != NULL, "GetDlgItem(IDC_MESSAGE)");
             }
             if (hEdit) {
@@ -971,20 +1004,15 @@ main(void)
     }
     CloseHandle(pi.hThread);
 
-    ok = WaitForSingleObject(pi.hProcess, TIMEOUT_MS) == WAIT_OBJECT_0;
-    test_line(ok, "child terminated");
-    if (!ok) {
-        TerminateProcess(pi.hProcess, EXIT_FAILURE);
+    // The system may launch drmingw from another process (e.g., WerFault.exe.)
+    DWORD dwDrMingwProcessId = 0;
+    DWORD dwStart = GetTickCount();
+    while (!(dwDrMingwProcessId =
+                 findChildProcess(bAeDebug ? 0 : pi.dwProcessId, L"drmingw.exe")) &&
+           WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT &&
+           GetTickCount() - dwStart < TIMEOUT_MS) {
+        Sleep(100);
     }
-
-    DWORD dwExitCode = STILL_ACTIVE;
-    GetExitCodeProcess(pi.hProcess, &dwExitCode);
-    test_line(dwExitCode == EXCEPTION_ACCESS_VIOLATION, "child exit code 0x%lx", dwExitCode);
-    CloseHandle(pi.hProcess);
-
-    // drmingw outlives the child, waiting for the user to close its window.
-    // The system may launch it from another process (e.g., WerFault.exe.)
-    DWORD dwDrMingwProcessId = findChildProcess(bAeDebug ? 0 : pi.dwProcessId, L"drmingw.exe");
     test_line(dwDrMingwProcessId != 0, "drmingw process");
     if (dwDrMingwProcessId) {
         HANDLE hDrMingwProcess =
@@ -998,7 +1026,7 @@ main(void)
             // when the exception is unhandled, which leaves only the second
             // chance.  With JIT debug info, drmingw reports the exception
             // once, from it.
-            testWindow(dwDrMingwProcessId, hDrMingwProcess, bUi,
+            testWindow(dwDrMingwProcessId, hDrMingwProcess, pi.hProcess, bUi,
                        bAeDebug || bJitDebugInfo ? 1 : 2, bJitDebugInfo, bExpectJitDebugInfo);
             if (WaitForSingleObject(hDrMingwProcess, 0) != WAIT_OBJECT_0) {
                 TerminateProcess(hDrMingwProcess, EXIT_FAILURE);
@@ -1007,6 +1035,18 @@ main(void)
             CloseHandle(hDrMingwProcess);
         }
     }
+
+    // drmingw terminates the child, once it exits
+    ok = WaitForSingleObject(pi.hProcess, TIMEOUT_MS) == WAIT_OBJECT_0;
+    test_line(ok, "child terminated");
+    if (!ok) {
+        TerminateProcess(pi.hProcess, EXIT_FAILURE);
+    }
+
+    DWORD dwExitCode = STILL_ACTIVE;
+    GetExitCodeProcess(pi.hProcess, &dwExitCode);
+    test_line(dwExitCode == EXCEPTION_ACCESS_VIOLATION, "child exit code 0x%lx", dwExitCode);
+    CloseHandle(pi.hProcess);
 
     test_exit();
 }
