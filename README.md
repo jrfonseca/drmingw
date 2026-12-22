@@ -120,7 +120,7 @@ You can use ExcHndl by:
 
   * you can also have a minidump written on each crash, which WinDbg or LLDB can open, by invoking the exported `ExcHndlSetMinidumpFileNameA`/`ExcHndlSetMinidumpFileNameW` entry-point.  As a crashed process can't reliably dump itself, the minidump is written by a helper process (`rundll32.exe` running `exchndl.dll`), and the outcome is logged in the report.
 
-Note that currently [only unhandled exceptions on the thread which called ExcHndlInit() which be caught and logged](https://github.com/jrfonseca/drmingw/issues/54).
+ExcHndl reports unhandled exceptions on every thread of the process, including threads started before `exchndl.dll` was loaded or before `ExcHndlInit` was called ([issue #54](https://github.com/jrfonseca/drmingw/issues/54) said otherwise; `tests/test_exchndl_threads.cpp` checks this).  It doesn't see an exception that the thread's own code catches, such as a framework's thread wrapper, or any after another component replaces the top-level filter with `SetUnhandledExceptionFilter` without chaining to it.  If several threads crash at once, only the first is reported.
 
 ### Example
 
