@@ -158,10 +158,12 @@ WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
         if (wParam != SIZE_MINIMIZED)
             MoveWindow(GetDlgItem(hwnd, IDC_MESSAGE), 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
         break;
-    case WM_INITMENUPOPUP:
-        EnableMenuItem((HMENU)wParam, CM_FILE_SAVE_MINIDUMP_AS,
-                       MF_BYCOMMAND | (DebugIsHolding() ? MF_ENABLED : MF_GRAYED));
+    case WM_INITMENUPOPUP: {
+        UINT uEnable = MF_BYCOMMAND | (DebugIsHolding() ? MF_ENABLED : MF_GRAYED);
+        EnableMenuItem((HMENU)wParam, CM_FILE_SAVE_MINIDUMP_AS, uEnable);
+        EnableMenuItem((HMENU)wParam, CM_FILE_TERMINATE_PROCESS, uEnable);
         break;
+    }
     case WM_SETFOCUS:
         SetFocus(GetDlgItem(hwnd, IDC_MESSAGE));
         break;
@@ -219,6 +221,11 @@ WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
             }
             break;
         }
+        case CM_FILE_TERMINATE_PROCESS:
+            // Unlike closing the window, which does so too, keep the log
+            DebugReleaseProcess();
+            break;
+
         case CM_FILE_EXIT:
             PostMessage(hwnd, WM_CLOSE, 0, 0);
             break;

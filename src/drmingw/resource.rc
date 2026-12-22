@@ -34,6 +34,7 @@ IDM_MAINMENU MENU
     {
         MENUITEM "Save &Log As...\tCtrl+S", CM_FILE_SAVE_LOG_AS
         MENUITEM "Save &Minidump As...\tCtrl+M", CM_FILE_SAVE_MINIDUMP_AS
+        MENUITEM "&Terminate Process", CM_FILE_TERMINATE_PROCESS
         MENUITEM SEPARATOR
         MENUITEM "E&xit", CM_FILE_EXIT
     }
