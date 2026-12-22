@@ -353,6 +353,33 @@ add_test (
 
 
 #
+# test_exchndl_threads_{dynamic,static}
+#
+
+foreach (LINKAGE dynamic static)
+    set (TEST_NAME test_exchndl_threads_${LINKAGE})
+    add_executable (${TEST_NAME} test_exchndl_threads.cpp)
+    target_compile_definitions (${TEST_NAME} PRIVATE PROG_NAME="${TEST_NAME}")
+    if (LINKAGE STREQUAL dynamic)
+        target_compile_definitions (${TEST_NAME} PRIVATE DYNAMIC=1)
+        if (ENABLE_ASAN)
+            target_link_options (${TEST_NAME} PRIVATE -fsanitize=address)
+        endif ()
+        add_dependencies (${TEST_NAME} exchndl)
+    else ()
+        target_compile_definitions (${TEST_NAME} PRIVATE DYNAMIC=0)
+        target_link_libraries (${TEST_NAME} exchndl_implib)
+    endif ()
+    add_dependencies (check ${TEST_NAME})
+    add_test (
+        NAME ${TEST_NAME}
+        COMMAND ${TEST_NAME}
+        WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+    )
+endforeach ()
+
+
+#
 # test_addr2line
 #
 
@@ -480,6 +507,7 @@ set (DYNAMIC_LINKAGE_TARGETS
     test_mgwhelp
     test_exchndl_static_unicode
     test_exchndl_static_ansi
+    test_exchndl_threads_static
     test_catchsegv_dmp
 )
 set (DYNAMIC_LINKAGE_FILES)
