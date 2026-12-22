@@ -1229,6 +1229,17 @@ walks_destroy(struct mgwhelp_process *process)
     }
 }
 
+
+static bool
+walk_get_enabled(void)
+{
+    char value[16];
+    DWORD length = GetEnvironmentVariableA("MGWHELP_UNWIND", value, sizeof value);
+    return !(length < sizeof value && (_stricmp(value, "false") == 0 || strcmp(value, "0") == 0));
+}
+
+static const bool walk_enabled = walk_get_enabled();
+
 #else
 
 static void
@@ -1252,7 +1263,7 @@ MgwStackWalk64(DWORD MachineType,
 {
 #if defined(__i386__) || defined(__x86_64__)
     struct mgwhelp_process *process = mgwhelp_process_lookup(hProcess);
-    if (process && ContextRecord) {
+    if (process && ContextRecord && walk_enabled) {
         if (MachineType == IMAGE_FILE_MACHINE_I386) {
             return walk_stack(process, MachineType, DWARF_UNWIND_I386, hProcess, hThread,
                               StackFrame, ContextRecord, ReadMemoryRoutine,

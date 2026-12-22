@@ -454,6 +454,20 @@ main(int argc, char **argv)
         }
     }
 
+    // Run again by test_mgwhelp_unwind_false, which mgwhelp reads as it loads
+    const char *szUnwind = getenv("MGWHELP_UNWIND");
+    if (szUnwind && strcmp(szUnwind, "false") == 0) {
+        CONTEXT Context;
+        RtlCaptureContext(&Context);
+        STACKFRAME64 StackFrame;
+        initFrame(&StackFrame, &Context);
+        test_line(stackWalk(&StackFrame, &Context) &&
+                      StackFrame.Reserved[0] != 0x4b4c4157574d474dULL,
+                  "StackWalk64(MGWHELP_UNWIND=false) left to DbgHelp");
+        SymCleanup(g_hProcess);
+        test_exit();
+    }
+
     std::vector<AsmCase> cases = {
         {"cfi_offset", cfi_offset_eh, cfi_offset_df, {"cfi_offset"}, CHECK_CALLEE_SAVED},
         {"cfi_val_offset", cfi_val_offset_eh, cfi_val_offset_df, {"cfi_val_offset"},
