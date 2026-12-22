@@ -275,8 +275,9 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
         endif ()
 
         # JIT attachment (--no-ui), with JIT debug info (--jdinfo), resuming a
-        # thread on attach (--tid), and attaching by process name (--name)
-        foreach (DRMINGW_MODE no-ui jdinfo tid name)
+        # thread on attach (--tid), attaching by process name (--name), and
+        # File > Terminate Process (--terminate)
+        foreach (DRMINGW_MODE no-ui jdinfo tid name terminate)
             if (DRMINGW_MODE STREQUAL "no-ui")
                 set (TEST_NAME "apps/${TEST_APPS_BUILD}/test_drmingw")
             else ()

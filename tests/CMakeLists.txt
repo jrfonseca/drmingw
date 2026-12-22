@@ -427,6 +427,11 @@ add_test (
     WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
 )
 add_test (
+    NAME test_drmingw_terminate
+    COMMAND test_drmingw --terminate $<TARGET_FILE:test_drmingw_child> $<TARGET_FILE:drmingw>
+    WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+)
+add_test (
     NAME test_drmingw_options
     COMMAND test_drmingw --options $<TARGET_FILE:drmingw>
     WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}

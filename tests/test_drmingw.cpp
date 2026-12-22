@@ -881,25 +881,37 @@ testOptions(const wchar_t *szDrMingw)
 }
 
 
-// Attach drmingw by name to a uniquely named copy of the child, and check it
-// reports the attach breakpoint.
-static void
-testAttachByName(const wchar_t *szChild, const wchar_t *szDrMingw)
+// Copy the child to a uniquely named file alongside the original, so that it
+// finds the same DLLs.
+static bool
+copyChild(const wchar_t *szChild, std::wstring &copy, wchar_t szName[64])
 {
-    // Copy the child alongside the original, so it finds the same DLLs
-    std::wstring copy(szChild);
+    copy = szChild;
     size_t pos = copy.find_last_of(L"\\/");
     copy.resize(pos == std::wstring::npos ? 0 : pos + 1);
-    wchar_t szName[64];
-    _snwprintf(szName, _countof(szName), L"test_drmingw_child_%lu.exe", GetCurrentProcessId());
-    szName[_countof(szName) - 1] = L'\0';
+    _snwprintf(szName, 64, L"test_drmingw_child_%lu.exe", GetCurrentProcessId());
+    szName[63] = L'\0';
     copy += szName;
     bool ok = CopyFileW(szChild, copy.c_str(), FALSE) != FALSE;
     test_line(ok, "CopyFileW(\"%ls\")", copy.c_str());
     if (!ok) {
         test_diagnostic_last_error();
+    }
+    return ok;
+}
+
+
+// Attach drmingw by name to a uniquely named copy of the child, and check it
+// reports the attach breakpoint.
+static void
+testAttachByName(const wchar_t *szChild, const wchar_t *szDrMingw)
+{
+    std::wstring copy;
+    wchar_t szName[64];
+    if (!copyChild(szChild, copy, szName)) {
         return;
     }
+    bool ok;
 
     PROCESS_INFORMATION piChild;
     if (spawn(copy.c_str(), L"--wait", &piChild)) {
@@ -942,6 +954,136 @@ testAttachByName(const wchar_t *szChild, const wchar_t *szDrMingw)
 }
 
 
+// Whether nothing else has the file open, so that it can be overwritten.
+// Only native Windows enforces it: Wine lets files with mappings be opened
+// for writing exclusively.
+static bool
+isUnlocked(const wchar_t *szFileName)
+{
+    HANDLE hFile = CreateFileW(szFileName, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    CloseHandle(hFile);
+    return true;
+}
+
+
+// Crash a uniquely named copy of the child, terminate it with File >
+// Terminate Process, and check that drmingw's window stays, without keeping
+// the child's executable open, so that it could be rebuilt.
+static void
+testTerminate(const wchar_t *szChild, const wchar_t *szDrMingw)
+{
+    std::wstring copy;
+    wchar_t szName[64];
+    if (!copyChild(szChild, copy, szName)) {
+        return;
+    }
+
+    wchar_t szArgs[MAX_PATH + 2];
+    _snwprintf(szArgs, _countof(szArgs), L"\"%ls\"", szDrMingw);
+    szArgs[_countof(szArgs) - 1] = L'\0';
+    PROCESS_INFORMATION piChild;
+    if (!spawn(copy.c_str(), szArgs, &piChild)) {
+        DeleteFileW(copy.c_str());
+        return;
+    }
+
+    DWORD dwDrMingwProcessId = 0;
+    DWORD dwStart = GetTickCount();
+    while (!(dwDrMingwProcessId = findChildProcess(piChild.dwProcessId, L"drmingw.exe")) &&
+           WaitForSingleObject(piChild.hProcess, 0) == WAIT_TIMEOUT &&
+           GetTickCount() - dwStart < TIMEOUT_MS) {
+        Sleep(100);
+    }
+    test_line(dwDrMingwProcessId != 0, "drmingw process");
+    HANDLE hDrMingwProcess = NULL;
+    if (dwDrMingwProcessId) {
+        hDrMingwProcess = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION |
+                                          PROCESS_TERMINATE,
+                                      FALSE, dwDrMingwProcessId);
+        test_line(hDrMingwProcess != NULL, "OpenProcess(drmingw)");
+    }
+
+    HWND hWnd = NULL;
+    HWND hEdit = NULL;
+    if (hDrMingwProcess) {
+        hWnd = waitForWindow(dwDrMingwProcessId, L"DrMingw");
+        test_line(hWnd != NULL, "drmingw window");
+        if (hWnd) {
+            hEdit = waitForDlgItem(hWnd, IDC_MESSAGE);
+            test_line(hEdit != NULL, "GetDlgItem(IDC_MESSAGE)");
+        }
+    }
+
+    if (hEdit) {
+        // The first and the second chance exceptions
+        std::wstring text = waitForText(hEdit, L"Modules:", 2);
+        std::wstring expected(szName);
+        expected += L" caused an Access Violation";
+        test_line(countOccurrences(text, expected.c_str()) == 2, "exception description");
+        std::wstring function(szName);
+        function += L"!FaultingFunction";
+        test_line(countOccurrences(text, function.c_str()) == 2,
+                  "faulting function in stack trace");
+
+        bool ok = WaitForSingleObject(piChild.hProcess, 0) == WAIT_TIMEOUT;
+        test_line(ok, "child held");
+
+        // File > Terminate Process
+        PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_TERMINATE_PROCESS, 0), 0);
+        ok = WaitForSingleObject(piChild.hProcess, TIMEOUT_MS) == WAIT_OBJECT_0;
+        test_line(ok, "child terminated");
+        if (ok) {
+            DWORD dwExitCode = STILL_ACTIVE;
+            GetExitCodeProcess(piChild.hProcess, &dwExitCode);
+            test_line(dwExitCode == EXCEPTION_ACCESS_VIOLATION, "child exit code 0x%lx",
+                      dwExitCode);
+        }
+
+        ok = WaitForSingleObject(hDrMingwProcess, 0) == WAIT_TIMEOUT && IsWindow(hWnd);
+        test_line(ok, "drmingw window kept");
+
+        // drmingw releases the child's files once it handles its exit
+        dwStart = GetTickCount();
+        while (!(ok = isUnlocked(copy.c_str())) && GetTickCount() - dwStart < TIMEOUT_MS) {
+            Sleep(100);
+        }
+        test_line(ok, "child executable released");
+        if (!ok) {
+            test_diagnostic_last_error();
+        }
+
+        // File > Exit
+        PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_EXIT, 0), 0);
+        ok = WaitForSingleObject(hDrMingwProcess, TIMEOUT_MS) == WAIT_OBJECT_0;
+        test_line(ok, "drmingw exited");
+        if (ok) {
+            DWORD dwExitCode = STILL_ACTIVE;
+            GetExitCodeProcess(hDrMingwProcess, &dwExitCode);
+            test_line(dwExitCode == 0, "drmingw exit code 0x%lx", dwExitCode);
+        }
+    }
+
+    if (hDrMingwProcess) {
+        if (WaitForSingleObject(hDrMingwProcess, 0) != WAIT_OBJECT_0) {
+            TerminateProcess(hDrMingwProcess, EXIT_FAILURE);
+            WaitForSingleObject(hDrMingwProcess, TIMEOUT_MS);
+        }
+        CloseHandle(hDrMingwProcess);
+    }
+    if (WaitForSingleObject(piChild.hProcess, 0) != WAIT_OBJECT_0) {
+        TerminateProcess(piChild.hProcess, EXIT_FAILURE);
+        WaitForSingleObject(piChild.hProcess, TIMEOUT_MS);
+    }
+    CloseHandle(piChild.hProcess);
+
+    DeleteFileW(copy.c_str());
+}
+
+
 static void
 usage(void)
 {
@@ -949,6 +1091,8 @@ usage(void)
                     "<path/to/test_drmingw_child.exe> "
                     "<path/to/drmingw.exe>\n"
                     "       test_drmingw.exe --name <path/to/test_drmingw_child.exe> "
+                    "<path/to/drmingw.exe>\n"
+                    "       test_drmingw.exe --terminate <path/to/test_drmingw_child.exe> "
                     "<path/to/drmingw.exe>\n"
                     "       test_drmingw.exe --options <path/to/drmingw.exe>\n"
                     "       test_drmingw.exe --aedebug [--expect-jdinfo] "
@@ -975,6 +1119,11 @@ main(void)
 
     if (argc == 4 && wcscmp(argv[1], L"--name") == 0) {
         testAttachByName(argv[2], argv[3]);
+        test_exit();
+    }
+
+    if (argc == 4 && wcscmp(argv[1], L"--terminate") == 0) {
+        testTerminate(argv[2], argv[3]);
         test_exit();
     }
 
