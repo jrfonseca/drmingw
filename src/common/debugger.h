@@ -33,6 +33,7 @@ struct DebugOptions {
     DWORD dwThreadId = 0;    // Resume thread after process is attached
     ULONG64 jitDebugInfo = 0;     // Address of the debuggee's JIT_DEBUG_INFO
     bool no_debug_string = false; // Silence OutputDebugString messages
+    bool hold = false; // Hold the debuggee after an unhandled exception, until released
 };
 
 EXTERN_C DebugOptions debugOptions;
@@ -59,6 +60,20 @@ DebuggerIsBusy(void);
 // writing minidumps
 EXTERN_C DWORD
 DebuggerBusyTime(void);
+
+// Whether a debuggee is held, after reporting its unhandled exception (see
+// DebugOptions::hold)
+EXTERN_C BOOL
+DebugIsHolding(void);
+
+// Write a minidump of the held debuggee, and of its exception, to the given
+// file.  Called from a thread other than the one running DebugMainLoop.
+EXTERN_C BOOL
+DebugWriteMinidump(LPCWSTR szFilePath);
+
+// Let the held debuggee, if any, and any later one, be terminated
+EXTERN_C void
+DebugReleaseProcess(void);
 
 
 /*

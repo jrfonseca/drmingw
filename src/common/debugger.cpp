@@ -508,18 +508,27 @@ writeDump(DWORD dwProcessId,
 
 
 // Write the minidump of an exception, given the context used for its stack
-// trace, if any.
-static void
+// trace, if any, to the given file, or else, once, to the default one.
+static BOOL
 writeExceptionDump(DWORD dwProcessId,
                    PPROCESS_INFO pProcessInfo,
                    DWORD dwThreadId,
                    HANDLE hThread,
                    PEXCEPTION_RECORD pExceptionRecord,
-                   const CONTEXT *pContext)
+                   const CONTEXT *pContext,
+                   LPCWSTR szFilePath = nullptr)
 {
+    auto write = [&](PMINIDUMP_EXCEPTION_INFORMATION pExceptionParam) -> BOOL {
+        if (szFilePath) {
+            return WriteMinidump(szFilePath, pProcessInfo->hProcess, dwProcessId,
+                                 pExceptionParam, debugOptions.verbose_flag);
+        }
+        writeDump(dwProcessId, pProcessInfo, pExceptionParam);
+        return TRUE;
+    };
+
     if (!pContext) {
-        writeDump(dwProcessId, pProcessInfo, nullptr);
-        return;
+        return write(nullptr);
     }
 
     CONTEXT ExceptionContext = *pContext;
@@ -535,8 +544,7 @@ writeExceptionDump(DWORD dwProcessId,
         ZeroMemory(&ExceptionContext, sizeof ExceptionContext);
         ExceptionContext.ContextFlags = CONTEXT_ALL;
         if (!GetThreadContext(hThread, &ExceptionContext)) {
-            writeDump(dwProcessId, pProcessInfo, nullptr);
-            return;
+            return write(nullptr);
         }
     }
 #endif
@@ -550,7 +558,7 @@ writeExceptionDump(DWORD dwProcessId,
     ExceptionParam.ExceptionPointers = &ExceptionPointers;
     ExceptionParam.ClientPointers = FALSE;
 
-    writeDump(dwProcessId, pProcessInfo, &ExceptionParam);
+    return write(&ExceptionParam);
 }
 
 
@@ -673,11 +681,18 @@ static volatile LONG g_lBusyMilliseconds = 0;
 namespace {
 class BusyGuard {
     ULONGLONG m_ullStart;
+    bool m_bBusy = true;
 
 public:
     BusyGuard() : m_ullStart(GetTickCount64()) { InterlockedIncrement(&g_lBusy); }
-    ~BusyGuard()
+    ~BusyGuard() { done(); }
+    void
+    done()
     {
+        if (!m_bBusy) {
+            return;
+        }
+        m_bBusy = false;
         // Update the busy time before clearing the busy flag, so that
         // observers never see an idle debugger with stale busy time.
         LONG lElapsed = (LONG)(GetTickCount64() - m_ullStart);
@@ -700,6 +715,78 @@ DWORD
 DebuggerBusyTime(void)
 {
     return (DWORD)InterlockedCompareExchange(&g_lBusyMilliseconds, 0, 0);
+}
+
+
+/*
+ * Hold a debuggee after reporting its unhandled exception, rather than
+ * terminating it right away, for minidumps to be written meanwhile.  The
+ * debugger thread blocks without continuing the debug event, which keeps
+ * every thread of the debuggee suspended, and no other thread uses DbgHelp.
+ */
+static struct {
+    DWORD dwProcessId;
+    PPROCESS_INFO pProcessInfo;
+    DWORD dwThreadId;
+    HANDLE hThread;
+    EXCEPTION_RECORD ExceptionRecord;
+    CONTEXT Context;
+    BOOL bContext;
+} g_Held;
+static volatile LONG g_lHolding = 0;
+static HANDLE g_hRelease = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
+static void
+holdProcess(DWORD dwProcessId,
+            PPROCESS_INFO pProcessInfo,
+            DWORD dwThreadId,
+            HANDLE hThread,
+            PEXCEPTION_RECORD pExceptionRecord,
+            const CONTEXT *pContext)
+{
+    if (!debugOptions.hold || !g_hRelease) {
+        return;
+    }
+
+    g_Held.dwProcessId = dwProcessId;
+    g_Held.pProcessInfo = pProcessInfo;
+    g_Held.dwThreadId = dwThreadId;
+    g_Held.hThread = hThread;
+    g_Held.ExceptionRecord = *pExceptionRecord;
+    g_Held.bContext = pContext != nullptr;
+    if (pContext) {
+        g_Held.Context = *pContext;
+    }
+
+    InterlockedExchange(&g_lHolding, 1);
+    WaitForSingleObject(g_hRelease, INFINITE);
+    InterlockedExchange(&g_lHolding, 0);
+}
+
+BOOL
+DebugIsHolding(void)
+{
+    return InterlockedCompareExchange(&g_lHolding, 0, 0) != 0;
+}
+
+BOOL
+DebugWriteMinidump(LPCWSTR szFilePath)
+{
+    if (!DebugIsHolding()) {
+        return FALSE;
+    }
+    BusyGuard busyGuard;
+    return writeExceptionDump(g_Held.dwProcessId, g_Held.pProcessInfo, g_Held.dwThreadId,
+                              g_Held.hThread, &g_Held.ExceptionRecord,
+                              g_Held.bContext ? &g_Held.Context : nullptr, szFilePath);
+}
+
+void
+DebugReleaseProcess(void)
+{
+    if (g_hRelease) {
+        SetEvent(g_hRelease);
+    }
 }
 
 
@@ -876,6 +963,9 @@ DebugMainLoop(void)
                             dumpStackModules(hProcess);
                             writeExceptionDump(DebugEvent.dwProcessId, pProcessInfo, dwJitThreadId,
                                                hThread, &JitExceptionRecord, &JitContext);
+                            busyGuard.done();
+                            holdProcess(DebugEvent.dwProcessId, pProcessInfo, dwJitThreadId,
+                                        hThread, &JitExceptionRecord, &JitContext);
                             fTerminating = TRUE;
                             TerminateProcess(hProcess, (UINT)JitExceptionRecord.ExceptionCode);
                             dwContinueStatus = DBG_CONTINUE;
@@ -967,6 +1057,11 @@ DebugMainLoop(void)
             }
 
             if (!DebugEvent.u.Exception.dwFirstChance) {
+                busyGuard.done();
+                holdProcess(DebugEvent.dwProcessId, pProcessInfo, DebugEvent.dwThreadId,
+                            hExceptionThread, pExceptionRecord,
+                            bExceptionContext ? &ExceptionContext : nullptr);
+
                 /*
                  * Terminate the process. As continuing would cause the JIT debugger
                  * to be invoked again.
