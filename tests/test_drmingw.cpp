@@ -27,9 +27,11 @@
  * the stack trace it shows, and that drmingw holds the child until it exits
  * (File > Exit), whereupon it terminates the child.
  *
- * Unless --no-ui is given, it then drives the Select All, Save Log As, About and
- * Exit menu commands.  These don't depend on the debuggee, so needn't be
- * tested with children built by every toolchain and for every architecture.
+ * It also saves a minidump of the held child (File > Save Minidump As), and
+ * checks it.  Unless --no-ui is given, it then drives the Select All, Save
+ * Log As and About menu commands.  These don't depend on the debuggee, so
+ * needn't be tested with children built by every toolchain and for every
+ * architecture.
  *
  *   test_drmingw.exe --jdinfo <path/to/test_drmingw_child.exe> <path/to/drmingw.exe>
  *
@@ -74,6 +76,7 @@
 #include <tlhelp32.h>
 #include <richedit.h>
 #include <shellapi.h>
+#include <dbghelp.h> // declarations only
 
 #include "resource.h" // drmingw's
 
@@ -84,9 +87,9 @@
 // Wine, dialogs take about 2 seconds to go away.
 #define ATTEMPT_TIMEOUT_MS 5000
 
-// The Save As test was flaky on native Windows, where the Vista style dialog
+// The Save As tests were flaky on native Windows, where the Vista style dialog
 // sometimes ignores the file name or OK, so each step is retried, with
-// ATTEMPT_TIMEOUT_MS per attempt. Set this to 0 to skip it.
+// ATTEMPT_TIMEOUT_MS per attempt. Set this to 0 to skip them.
 #define TEST_SAVE_AS 1
 
 
@@ -373,12 +376,13 @@ dumpWindowTree(HWND hParent, int depth)
 }
 
 
-// Drive drmingw's File > Save Log As common dialog to save to the given path.
+// Drive the common dialog of one of drmingw's File > Save ... As commands to
+// save to the given path.
 static bool
-saveAs(DWORD dwProcessId, HWND hWnd, const wchar_t *szFileName)
+saveAs(DWORD dwProcessId, HWND hWnd, WORD wCommand, const wchar_t *szFileName)
 {
     // The dialog is modal, so the command must be posted rather than sent.
-    PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_SAVE_LOG_AS, 0), 0);
+    PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(wCommand, 0), 0);
     HWND hDlg = waitForWindow(dwProcessId, L"#32770");
     test_line(hDlg != NULL, "save as dialog");
     if (!hDlg) {
@@ -463,6 +467,79 @@ readUtf16File(const wchar_t *szFileName)
         CloseHandle(hFile);
     }
     return text;
+}
+
+
+// MINIDUMP_SIGNATURE, which MinGW defines as a multi-character constant
+static const ULONG32 MDMP_SIGNATURE = 0x504d444d;
+
+
+// Check a minidump saved by drmingw has the child's exception and drmingw's
+// comment, returning false if it can't be read (yet).
+static bool
+checkMinidump(const wchar_t *szFileName, bool bReport)
+{
+    HANDLE hFile = CreateFileW(szFileName, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    DWORD dwSize = GetFileSize(hFile, NULL);
+    HANDLE hMapping = dwSize && dwSize != INVALID_FILE_SIZE
+                          ? CreateFileMappingW(hFile, NULL, PAGE_READONLY, 0, 0, NULL)
+                          : NULL;
+    const BYTE *pBase = NULL;
+    if (hMapping) {
+        pBase = static_cast<const BYTE *>(MapViewOfFile(hMapping, FILE_MAP_READ, 0, 0, 0));
+    }
+
+    bool bHeader = false;
+    const MINIDUMP_EXCEPTION_STREAM *pException = NULL;
+    std::string comment;
+    if (pBase && dwSize >= sizeof(MINIDUMP_HEADER)) {
+        const MINIDUMP_HEADER *pHeader = reinterpret_cast<const MINIDUMP_HEADER *>(pBase);
+        bHeader = pHeader->Signature == MDMP_SIGNATURE &&
+                  (ULONG64)pHeader->StreamDirectoryRva +
+                          (ULONG64)pHeader->NumberOfStreams * sizeof(MINIDUMP_DIRECTORY) <=
+                      dwSize;
+        for (ULONG32 i = 0; bHeader && i < pHeader->NumberOfStreams; ++i) {
+            const MINIDUMP_DIRECTORY *pDir = reinterpret_cast<const MINIDUMP_DIRECTORY *>(
+                                                 pBase + pHeader->StreamDirectoryRva) +
+                                             i;
+            const MINIDUMP_LOCATION_DESCRIPTOR &loc = pDir->Location;
+            if ((ULONG64)loc.Rva + loc.DataSize > dwSize) {
+                continue;
+            }
+            if (pDir->StreamType == ExceptionStream &&
+                loc.DataSize >= sizeof(MINIDUMP_EXCEPTION_STREAM)) {
+                pException = reinterpret_cast<const MINIDUMP_EXCEPTION_STREAM *>(pBase + loc.Rva);
+            } else if (pDir->StreamType == CommentStreamA) {
+                comment.assign(reinterpret_cast<const char *>(pBase + loc.Rva), loc.DataSize);
+            }
+        }
+    }
+
+    bool ok = bHeader;
+    if (bReport) {
+        test_line(bHeader, "minidump header (%lu bytes)", dwSize);
+        test_line(pException != NULL, "minidump exception stream");
+        if (pException) {
+            DWORD dwCode = pException->ExceptionRecord.ExceptionCode;
+            test_line(dwCode == EXCEPTION_ACCESS_VIOLATION, "minidump exception code 0x%lx",
+                      dwCode);
+        }
+        test_line(comment.find("Dump generated with DrMingw") != std::string::npos,
+                  "minidump comment");
+    }
+
+    if (pBase) {
+        UnmapViewOfFile(pBase);
+    }
+    if (hMapping) {
+        CloseHandle(hMapping);
+    }
+    CloseHandle(hFile);
+    return ok;
 }
 
 
@@ -634,6 +711,30 @@ testWindow(DWORD dwDrMingwProcessId,
         testMenus(dwDrMingwProcessId, hDrMingwProcess, hWnd, hEdit, text);
     }
 
+    // File > Save Minidump As, whose result depends on the debuggee, so
+    // unlike the other commands is tested with every child.  It's done last,
+    // as it logs to the window, whose text Select All checks.
+    if (TEST_SAVE_AS) {
+        wchar_t szTempPath[MAX_PATH];
+        GetTempPathW(_countof(szTempPath), szTempPath);
+        wchar_t szFileName[MAX_PATH];
+        _snwprintf(szFileName, _countof(szFileName), L"%lstest_drmingw_%lu.dmp", szTempPath,
+                   GetCurrentProcessId());
+        szFileName[_countof(szFileName) - 1] = L'\0';
+        DeleteFileW(szFileName);
+        if (saveAs(dwDrMingwProcessId, hWnd, CM_FILE_SAVE_MINIDUMP_AS, szFileName)) {
+            // As with the log, the file is written after the dialog is gone
+            DWORD dwStart = GetTickCount();
+            while (!checkMinidump(szFileName, false) && GetTickCount() - dwStart < TIMEOUT_MS) {
+                Sleep(100);
+            }
+            checkMinidump(szFileName, true);
+        }
+        DeleteFileW(szFileName);
+    } else {
+        test_diagnostic("skipping Save Minidump As, as it is flaky");
+    }
+
     // File > Exit
     PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_EXIT, 0), 0);
     ok = WaitForSingleObject(hDrMingwProcess, TIMEOUT_MS) == WAIT_OBJECT_0;
@@ -687,7 +788,7 @@ testMenus(DWORD dwDrMingwProcessId,
                    GetCurrentProcessId());
         szFileName[_countof(szFileName) - 1] = L'\0';
         DeleteFileW(szFileName);
-        if (saveAs(dwDrMingwProcessId, hWnd, szFileName)) {
+        if (saveAs(dwDrMingwProcessId, hWnd, CM_FILE_SAVE_LOG_AS, szFileName)) {
             // drmingw writes the file only after the dialog is gone (and, with
             // the Vista style dialog, possibly well after its window is
             // destroyed), and opens it without sharing meanwhile, so keep reading
