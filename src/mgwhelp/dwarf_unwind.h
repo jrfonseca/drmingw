@@ -56,6 +56,7 @@ struct dwarf_unwind_target {
     dwarf_unwind_machine machine;
     dwarf_unwind_read_fn read;
     void *ctx;
+    bool debug;  // log each step with OutputDebugString
 };
 
 enum dwarf_unwind_result {
@@ -83,6 +84,11 @@ dwarf_unwind_callee_saved(dwarf_unwind_machine machine);
 dwarf_unwind_result
 dwarf_unwind_step(dwarf_module *dwarf, const dwarf_unwind_target *target, Dwarf_Addr vma,
                   const dwarf_unwind_regs *regs, dwarf_unwind_regs *caller);
+
+// Logs the known registers with OutputDebugString
+void
+dwarf_unwind_log_regs(dwarf_unwind_machine machine, const char *what,
+                      const dwarf_unwind_regs *regs);
 
 void
 dwarf_unwind_free(dwarf_module *dwarf);

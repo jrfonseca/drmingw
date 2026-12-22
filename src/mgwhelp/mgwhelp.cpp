@@ -18,6 +18,7 @@
 
 
 #include <assert.h>
+#include <inttypes.h>
 #include <cstdlib>
 #include <stddef.h>
 #include <stdbool.h>
@@ -870,6 +871,7 @@ struct mgwhelp_walk {
 
     unsigned index;
     dwarf_unwind_regs regs;
+    bool debug;
 
     bool has_caller;
     dwarf_unwind_regs caller;
@@ -952,6 +954,7 @@ regs_to_context(dwarf_unwind_machine machine, const dwarf_unwind_regs *regs, voi
 struct walk_memory {
     HANDLE hProcess;
     PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine;
+    bool debug;
 };
 
 
@@ -975,8 +978,18 @@ walk_read_memory(void *ctx, DWORD64 address, void *buffer, DWORD size)
 {
     const walk_memory *memory = (const walk_memory *)ctx;
     DWORD dwRead = 0;
-    return memory->ReadMemoryRoutine(memory->hProcess, address, buffer, size, &dwRead) &&
-           dwRead == size;
+    bool ok = memory->ReadMemoryRoutine(memory->hProcess, address, buffer, size, &dwRead) &&
+              dwRead == size;
+    if (memory->debug) {
+        DWORD64 value = 0;
+        if (ok) {
+            memcpy(&value, buffer, std::min<size_t>(size, sizeof value));
+            OutputDebug("MGWHELP: unwind: read 0x%I64x [%lu] = 0x%I64x\n", address, size, value);
+        } else {
+            OutputDebug("MGWHELP: unwind: read 0x%I64x [%lu] failed\n", address, size);
+        }
+    }
+    return ok;
 }
 
 
@@ -1055,19 +1068,35 @@ walk_dbghelp(struct mgwhelp_walk *walk,
         memcpy(walk->dbghelp_context, pContext, context_size(machine));
         regs_to_context(machine, &regs, walk->dbghelp_context);
 
+        if (walk->debug) {
+            OutputDebug("MGWHELP: unwind: dbghelp: enter at pc=0x%I64x sp=0x%I64x fp=0x%I64x\n",
+                        frame->AddrPC.Offset, frame->AddrStack.Offset, frame->AddrFrame.Offset);
+        }
         if (!StackWalk64(walk->MachineType, hProcess, hThread, frame, walk->dbghelp_context,
                          ReadMemoryRoutine, FunctionTableAccessRoutine, GetModuleBaseRoutine,
                          TranslateAddress)) {
+            if (walk->debug) {
+                OutputDebug("MGWHELP: unwind: dbghelp: failed (error %lu)\n", GetLastError());
+            }
             return false;
         }
         walk->dbghelp_live = true;
+    } else if (walk->debug) {
+        OutputDebug("MGWHELP: unwind: dbghelp: continue\n");
     }
 
     if (!StackWalk64(walk->MachineType, hProcess, hThread, frame, walk->dbghelp_context,
                      ReadMemoryRoutine, FunctionTableAccessRoutine, GetModuleBaseRoutine,
                      TranslateAddress)) {
+        if (walk->debug) {
+            OutputDebug("MGWHELP: unwind: dbghelp: no caller (error %lu)\n", GetLastError());
+        }
         walk->dbghelp_live = false;
         return false;
+    }
+    if (walk->debug) {
+        OutputDebug("MGWHELP: unwind: dbghelp: caller pc=0x%I64x sp=0x%I64x fp=0x%I64x\n",
+                    frame->AddrPC.Offset, frame->AddrStack.Offset, frame->AddrFrame.Offset);
     }
 
     dwarf_unwind_regs *caller = &walk->caller;
@@ -1089,6 +1118,9 @@ walk_dbghelp(struct mgwhelp_walk *walk,
     // Wine's DbgHelp's walks would otherwise go on forever
     if (frame->AddrPC.Offset == 0 || frame->AddrStack.Offset <= walk->regs.r[sp] ||
         (frame->AddrFrame.Offset == 0 && isInsideWine())) {
+        if (walk->debug) {
+            OutputDebug("MGWHELP: unwind: dbghelp: end\n");
+        }
         walk->dbghelp_live = false;
         return false;
     }
@@ -1115,14 +1147,28 @@ walk_unwind(struct mgwhelp_walk *walk,
 
     DWORD64 Offset = 0;
     struct mgwhelp_module *module = mgwhelp_find_module(hProcess, Address, &Offset);
+    if (walk->debug) {
+        if (module) {
+            OutputDebug("MGWHELP: unwind: 0x%I64x in %ls, base 0x%I64x, vma 0x%I64x\n", Address,
+                        module->LoadedImageName, module->Base, Offset);
+        } else {
+            OutputDebug("MGWHELP: unwind: 0x%I64x in no module\n", Address);
+        }
+    }
     if (module) {
-        walk_memory memory = {hProcess, ReadMemoryRoutine};
-        dwarf_unwind_target target = {walk->machine, walk_read_memory, &memory};
+        walk_memory memory = {hProcess, ReadMemoryRoutine, walk->debug};
+        dwarf_unwind_target target = {walk->machine, walk_read_memory, &memory, walk->debug};
         switch (dwarf_unwind_step(&module->dwarf, &target, Offset, &walk->regs, &walk->caller)) {
         case DWARF_UNWIND_OK:
             walk->dbghelp_live = false;
+            if (walk->debug) {
+                dwarf_unwind_log_regs(walk->machine, "cfi: caller", &walk->caller);
+            }
             return true;
         case DWARF_UNWIND_END:
+            if (walk->debug) {
+                OutputDebug("MGWHELP: unwind: cfi: end\n");
+            }
             return false;
         case DWARF_UNWIND_NO_FDE:
         case DWARF_UNWIND_FAILED:
@@ -1130,8 +1176,12 @@ walk_unwind(struct mgwhelp_walk *walk,
         }
     }
 
-    return walk_dbghelp(walk, hProcess, hThread, ReadMemoryRoutine, FunctionTableAccessRoutine,
-                        GetModuleBaseRoutine, TranslateAddress, pContext);
+    bool ok = walk_dbghelp(walk, hProcess, hThread, ReadMemoryRoutine, FunctionTableAccessRoutine,
+                           GetModuleBaseRoutine, TranslateAddress, pContext);
+    if (ok && walk->debug) {
+        dwarf_unwind_log_regs(walk->machine, "dbghelp: caller", &walk->caller);
+    }
+    return ok;
 }
 
 
@@ -1146,7 +1196,8 @@ walk_stack(struct mgwhelp_process *process,
            PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine,
            PFUNCTION_TABLE_ACCESS_ROUTINE64 FunctionTableAccessRoutine,
            PGET_MODULE_BASE_ROUTINE64 GetModuleBaseRoutine,
-           PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress)
+           PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress,
+           bool debug)
 {
     if (!ReadMemoryRoutine) {
         ReadMemoryRoutine = walk_read_process_memory;
@@ -1154,7 +1205,11 @@ walk_stack(struct mgwhelp_process *process,
 
     struct mgwhelp_walk *walk = walk_lookup(process, StackFrame);
     if (walk) {
+        walk->debug = debug;
         if (!walk->has_caller) {
+            if (debug) {
+                OutputDebug("MGWHELP: unwind: walk 0x%I64x: end\n", (DWORD64)(UINT_PTR)walk);
+            }
             walk_destroy(process, walk, StackFrame);
             return FALSE;
         }
@@ -1168,6 +1223,11 @@ walk_stack(struct mgwhelp_process *process,
         walk->owner = StackFrame;
         walk->MachineType = MachineType;
         walk->machine = machine;
+        walk->debug = debug;
+        if (debug) {
+            OutputDebug("MGWHELP: unwind: walk 0x%I64x: start, %s\n", (DWORD64)(UINT_PTR)walk,
+                        machine == DWARF_UNWIND_I386 ? "i386" : "amd64");
+        }
         context_to_regs(machine, ContextRecord, &walk->regs);
         walk->next = process->walks;
         process->walks = walk;
@@ -1176,6 +1236,13 @@ walk_stack(struct mgwhelp_process *process,
     }
 
     regs_to_context(machine, &walk->regs, ContextRecord);
+
+    if (debug) {
+        char what[64];
+        snprintf(what, sizeof what, "walk 0x%" PRIx64 ": frame %u:", (uint64_t)(UINT_PTR)walk,
+                 walk->index);
+        dwarf_unwind_log_regs(machine, what, &walk->regs);
+    }
 
     walk->has_caller = walk_unwind(walk, hProcess, hThread, ReadMemoryRoutine,
                                    FunctionTableAccessRoutine, GetModuleBaseRoutine,
@@ -1230,15 +1297,30 @@ walks_destroy(struct mgwhelp_process *process)
 }
 
 
-static bool
-walk_get_enabled(void)
+enum walk_mode {
+    WALK_OFF,
+    WALK_ON,
+    WALK_DEBUG,
+};
+
+static walk_mode
+walk_get_mode(void)
 {
     char value[16];
     DWORD length = GetEnvironmentVariableA("MGWHELP_UNWIND", value, sizeof value);
-    return !(length < sizeof value && (_stricmp(value, "false") == 0 || strcmp(value, "0") == 0));
+    if (length == 0 || length >= sizeof value) {
+        return WALK_ON;
+    }
+    if (_stricmp(value, "false") == 0 || strcmp(value, "0") == 0) {
+        return WALK_OFF;
+    }
+    if (_stricmp(value, "debug") == 0) {
+        return WALK_DEBUG;
+    }
+    return WALK_ON;
 }
 
-static const bool walk_enabled = walk_get_enabled();
+static const walk_mode walk_mode_global = walk_get_mode();
 
 #else
 
@@ -1263,17 +1345,21 @@ MgwStackWalk64(DWORD MachineType,
 {
 #if defined(__i386__) || defined(__x86_64__)
     struct mgwhelp_process *process = mgwhelp_process_lookup(hProcess);
-    if (process && ContextRecord && walk_enabled) {
+    walk_mode mode = process && ContextRecord ? walk_mode_global : WALK_OFF;
+    if (mode != WALK_OFF) {
+        bool debug = mode == WALK_DEBUG;
         if (MachineType == IMAGE_FILE_MACHINE_I386) {
             return walk_stack(process, MachineType, DWARF_UNWIND_I386, hProcess, hThread,
                               StackFrame, ContextRecord, ReadMemoryRoutine,
-                              FunctionTableAccessRoutine, GetModuleBaseRoutine, TranslateAddress);
+                              FunctionTableAccessRoutine, GetModuleBaseRoutine, TranslateAddress,
+                              debug);
         }
 #ifdef _WIN64
         if (MachineType == IMAGE_FILE_MACHINE_AMD64) {
             return walk_stack(process, MachineType, DWARF_UNWIND_AMD64, hProcess, hThread,
                               StackFrame, ContextRecord, ReadMemoryRoutine,
-                              FunctionTableAccessRoutine, GetModuleBaseRoutine, TranslateAddress);
+                              FunctionTableAccessRoutine, GetModuleBaseRoutine, TranslateAddress,
+                              debug);
         }
 #endif
     }

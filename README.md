@@ -78,7 +78,7 @@ MgwHelp relies on [libdwarf](https://www.prevanders.net/dwarf.html) to read DWAR
 
 MinGW symbols are understood when looking up an address's symbol (`SymFromAddr`, `SymGetSymFromAddr64`) or line (`SymGetLineFromAddr64`), and when undecorating names (`UnDecorateSymbolName`, `SymUnDName64`), including the variants of these functions.  Everything else, such as looking up symbols by name, enumerating symbols or source lines, and type information, is left to DbgHelp, which doesn't know of MinGW symbols.
 
-On x86 and x86_64, MgwHelp's `StackWalk64` unwinds frames with their DWARF call frame information (`.eh_frame` or `.debug_frame`), so that stacks walk without frame pointers, and leaves the other frames to DbgHelp.  Set the `MGWHELP_UNWIND` environment variable, which MgwHelp reads as it loads, to `false` to leave the whole walk to DbgHelp.
+On x86 and x86_64, MgwHelp's `StackWalk64` unwinds frames with their DWARF call frame information (`.eh_frame` or `.debug_frame`), so that stacks walk without frame pointers, and leaves the other frames to DbgHelp.  Set the `MGWHELP_UNWIND` environment variable, which MgwHelp reads as it loads, to `false` to leave the whole walk to DbgHelp, or to `debug` to log each step, with the registers, the call frame information rules and the memory it read, through `OutputDebugString` (which [DebugView](https://learn.microsoft.com/en-us/sysinternals/downloads/debugview) shows, or, under Wine, `WINEDEBUG=+debugstr`).
 
 **NOTE: It's still work in progress, and only exports a limited number of symbols. So it's not a complete solution yet**
 

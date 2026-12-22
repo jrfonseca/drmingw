@@ -104,6 +104,11 @@ if (NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64.*|AARCH64.*|arm64.*|ARM64.*)")
         COMMAND test_mgwhelp_unwind
     )
     set_tests_properties (test_mgwhelp_unwind_false PROPERTIES ENVIRONMENT MGWHELP_UNWIND=false)
+    add_test (
+        NAME test_mgwhelp_unwind_debug
+        COMMAND test_mgwhelp_unwind
+    )
+    set_tests_properties (test_mgwhelp_unwind_debug PROPERTIES ENVIRONMENT MGWHELP_UNWIND=debug)
 endif ()
 
 
