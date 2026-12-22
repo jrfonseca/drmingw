@@ -47,6 +47,8 @@ If you request to debug the program, Dr. Mingw will attach to the faulting appli
 
 To resolve the addresses it's necessary to compile the application with debugging information. In case of address is in a DLL with no debugging information, it will resolve to the precedent exported symbol.
 
+The faulting application stays suspended until you close Dr. Mingw's window, so you can save a minidump of it, for later inspection with WinDbg or Visual Studio, with **File > Save Minidump As**.  **File > Save Log As** saves the text shown.
+
 ## Command Line Options
 
 The following table describes the Dr. Mingw command-line options.  All command-line options are case-sensitive.

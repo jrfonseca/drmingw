@@ -199,5 +199,5 @@ To cut a release, tag the commit with the version, as `X.Y.Z` with no `v` prefix
 
 - Keep commits small, one concern each. No mass reformatting.
 - Don't commit build output (`build/`, `downloads/`, `*.dll`, `*.exe`, `*.dmp` and `*.RPT` are git-ignored).
-- Tests that depend on the desktop, windows, or Wine timing are the flaky ones. The Save As UI check in `tests/test_drmingw.cpp` (`TEST_SAVE_AS`) was flaky on native Windows and was re-enabled in `d6a52e1`, with retries and a 5-second timeout per attempt.
+- Tests that depend on the desktop, windows, or Wine timing are the flaky ones. The Save As UI checks in `tests/test_drmingw.cpp` (`TEST_SAVE_AS`: Save Log As, and Save Minidump As, which runs with every child) were flaky on native Windows, and were re-enabled in `d6a52e1`, with retries and a 5-second timeout per attempt.
 - The `ci/` scripts are the source of truth for how CI builds. If CI and these notes disagree, trust the scripts and fix this file.
