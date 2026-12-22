@@ -27,6 +27,7 @@ endif ()
 
 option (ENABLE_COVERAGE "Enable code coverage." OFF)
 option (ENABLE_ASAN "Build src/ with AddressSanitizer (Clang)." OFF)
+option (USE_SYSTEM_ZLIB "Use the system's static zlib instead of thirdparty/zlib." OFF)
 
 
 ##############################################################################

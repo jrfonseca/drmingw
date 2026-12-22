@@ -1,3 +1,9 @@
+if (USE_SYSTEM_ZLIB)
+    set (ZLIB_USE_STATIC_LIBS ON)
+    find_package (ZLIB REQUIRED)
+    return ()
+endif ()
+
 add_library (z EXCLUDE_FROM_ALL
     zlib/adler32.c
     zlib/compress.c
@@ -27,6 +33,7 @@ else ()
 endif ()
 
 target_include_directories (z PUBLIC zlib)
+add_library (ZLIB::ZLIB ALIAS z)
 
 install (
     FILES zlib/README

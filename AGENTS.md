@@ -65,6 +65,8 @@ cmake -S . -B build/mingw64 -G Ninja \
 cmake --build build/mingw64
 ```
 
+`-DUSE_SYSTEM_ZLIB=ON` links the toolchain's static zlib (`libz.a`, found by CMake's `FindZLIB`; e.g. Debian's `libz-mingw-w64-dev` for the GCC toolchains) instead of building `thirdparty/zlib`. CI doesn't use it.
+
 **Docker (optional, local):** `ci/build-docker.sh` builds the `winehq` image and runs `ci/build.sh` in it. Set `build_script=ci/build-clang.sh` to run the Clang build instead. It needs `docker buildx`.
 
 ### Environment variables for `ci/*.sh`
