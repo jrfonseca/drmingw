@@ -480,6 +480,7 @@ mgwhelp_module_destroy(struct mgwhelp_module *module)
     }
 
     UnmapViewOfFile(module->lpFileBase);
+    CloseHandle(module->hFileMapping);
     delete module;
 }
 
