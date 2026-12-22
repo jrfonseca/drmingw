@@ -70,6 +70,9 @@ typedef struct {
     // Names given by Thread Name Exceptions.  Kept apart from Threads, as
     // threads created suspended can be named before they're reported.
     std::map<DWORD, std::wstring> ThreadNames;
+    // Files of the modules, by base, which DbgHelp reads from with deferred
+    // loads, until they're unloaded
+    std::map<DWORD64, HANDLE> Files;
     BOOL fBreakpointSignalled;
     BOOL fWowBreakpointSignalled;
     BOOL fDumpWritten;
@@ -292,8 +295,20 @@ getModuleSize(HANDLE hProcess, LPVOID lpBaseOfDll)
 
 
 static void
-loadModule(HANDLE hProcess, HANDLE hFile, PCWSTR pszImageName, LPVOID lpBaseOfDll)
+closeModuleFile(PPROCESS_INFO pProcessInfo, LPVOID lpBaseOfDll)
 {
+    auto it = pProcessInfo->Files.find((UINT_PTR)lpBaseOfDll);
+    if (it != pProcessInfo->Files.end()) {
+        CloseHandle(it->second);
+        pProcessInfo->Files.erase(it);
+    }
+}
+
+
+static void
+loadModule(PPROCESS_INFO pProcessInfo, HANDLE hFile, PCWSTR pszImageName, LPVOID lpBaseOfDll)
+{
+    HANDLE hProcess = pProcessInfo->hProcess;
     bool deferred = SymGetOptions() & SYMOPT_DEFERRED_LOADS;
 
     // We must pass DllSize for deferred symbols to work correctly
@@ -310,8 +325,13 @@ loadModule(HANDLE hProcess, HANDLE hFile, PCWSTR pszImageName, LPVOID lpBaseOfDl
 
     // DbgHelp keeps an copy of hFile, and closing the handle here may cause
     // CBA_DEFERRED_SYMBOL_LOAD_PARTIAL events.
-    if (hFile && !deferred) {
-        CloseHandle(hFile);
+    if (hFile) {
+        if (deferred) {
+            closeModuleFile(pProcessInfo, lpBaseOfDll);
+            pProcessInfo->Files[(UINT_PTR)lpBaseOfDll] = hFile;
+        } else {
+            CloseHandle(hFile);
+        }
     }
 }
 
@@ -1119,7 +1139,8 @@ DebugMainLoop(void)
 
             SymRegisterCallbackW64(hProcess, &symCallback, 0);
 
-            loadModule(hProcess, hFile, lpImageName, DebugEvent.u.CreateProcessInfo.lpBaseOfImage);
+            loadModule(pProcessInfo, hFile, lpImageName,
+                       DebugEvent.u.CreateProcessInfo.lpBaseOfImage);
 
             break;
         }
@@ -1179,6 +1200,10 @@ DebugMainLoop(void)
                 OutputDebug("SymCleanup failed with 0x%08lx\n", GetLastError());
             }
 
+            for (auto &file : pProcessInfo->Files) {
+                CloseHandle(file.second);
+            }
+
             // Remove the process from the process list, which invalidates
             // pProcessInfo
             g_Processes.erase(DebugEvent.dwProcessId);
@@ -1212,8 +1237,7 @@ DebugMainLoop(void)
 
             pProcessInfo = &g_Processes[DebugEvent.dwProcessId];
 
-            loadModule(pProcessInfo->hProcess, hFile, lpImageName,
-                       DebugEvent.u.LoadDll.lpBaseOfDll);
+            loadModule(pProcessInfo, hFile, lpImageName, DebugEvent.u.LoadDll.lpBaseOfDll);
 
             break;
         }
@@ -1227,6 +1251,7 @@ DebugMainLoop(void)
             pProcessInfo = &g_Processes[DebugEvent.dwProcessId];
 
             SymUnloadModule64(pProcessInfo->hProcess, (UINT_PTR)DebugEvent.u.UnloadDll.lpBaseOfDll);
+            closeModuleFile(pProcessInfo, DebugEvent.u.UnloadDll.lpBaseOfDll);
 
             break;
 
