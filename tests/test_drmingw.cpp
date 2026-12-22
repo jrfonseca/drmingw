@@ -26,7 +26,7 @@
  * launches drmingw to attach to itself, waits for drmingw to terminate it,
  * then locates drmingw's window, and checks the stack trace it shows.
  *
- * Unless --no-ui is given, it then drives the Select All, Save As, About and
+ * Unless --no-ui is given, it then drives the Select All, Save Log As, About and
  * Exit menu commands.  These don't depend on the debuggee, so needn't be
  * tested with children built by every toolchain and for every architecture.
  *
@@ -359,12 +359,12 @@ dumpWindowTree(HWND hParent, int depth)
 }
 
 
-// Drive drmingw's File > Save As common dialog to save to the given path.
+// Drive drmingw's File > Save Log As common dialog to save to the given path.
 static bool
 saveAs(DWORD dwProcessId, HWND hWnd, const wchar_t *szFileName)
 {
     // The dialog is modal, so the command must be posted rather than sent.
-    PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_SAVEAS, 0), 0);
+    PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_SAVE_LOG_AS, 0), 0);
     HWND hDlg = waitForWindow(dwProcessId, L"#32770");
     test_line(hDlg != NULL, "save as dialog");
     if (!hDlg) {
@@ -629,7 +629,7 @@ testWindow(DWORD dwDrMingwProcessId,
         test_diagnostic("skipping Copy, as GITHUB_ACTIONS is not \"true\"");
     }
 
-    // File > Save As
+    // File > Save Log As
     if (TEST_SAVE_AS) {
         wchar_t szTempPath[MAX_PATH];
         GetTempPathW(_countof(szTempPath), szTempPath);
@@ -658,7 +658,7 @@ testWindow(DWORD dwDrMingwProcessId,
         }
         DeleteFileW(szFileName);
     } else {
-        test_diagnostic("skipping Save As, as it is flaky");
+        test_diagnostic("skipping Save Log As, as it is flaky");
     }
 
     // Help > About, which is modal so must be posted rather than sent.  Match

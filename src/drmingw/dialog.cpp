@@ -138,7 +138,7 @@ WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
         break;
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
-        case CM_FILE_SAVEAS: {
+        case CM_FILE_SAVE_LOG_AS: {
             OPENFILENAMEW ofn;
             wchar_t szFileName[MAX_PATH];
 
