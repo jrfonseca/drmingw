@@ -469,6 +469,7 @@ set (CATCHSEGV_TESTS
     debug
     first_chance
     quiet
+    verbosity
     debug_heap
     minidump
     minidump_dir

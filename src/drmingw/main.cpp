@@ -68,7 +68,7 @@ help(void)
                 L"\t\tReport the exception of the JIT_DEBUG_INFO at the given\r\n"
                 L"\t\taddress (hexadecimal) of the process\r\n"
                 L"  -b, --breakpoint\tTreat debug breakpoints as exceptions\r\n"
-                L"  -v, --verbose\tVerbose output\r\n"
+                L"  -v, --verbose\tVerbose output (repeat for more)\r\n"
                 L"  -d, --debug\tDebug output\r\n",
                 L"" PACKAGE, MB_OK | MB_ICONINFORMATION);
 }
@@ -114,7 +114,7 @@ install(REGSAM samDesired)
     // to garbage there.
     if (!isInsideWine())
         debuggerCommand += L" -j %p";
-    if (debugOptions.verbose_flag)
+    for (int i = 0; i < debugOptions.verbosity; ++i)
         debuggerCommand += L" -v";
     if (debugOptions.breakpoint_flag)
         debuggerCommand += L" -b";
@@ -336,7 +336,7 @@ wmain(int argc, wchar_t **argv)
             break;
 
         case 'v': /* Verbose output.  */
-            debugOptions.verbose_flag = true;
+            ++debugOptions.verbosity;
             break;
 
         case 'd': /* Debug output.  */

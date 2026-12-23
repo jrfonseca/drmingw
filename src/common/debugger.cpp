@@ -139,13 +139,12 @@ ObtainSeDebugPrivilege(void)
 }
 
 
-static BOOL
+static void
 symCallbackDeferedSymbol(const wchar_t *szVerb, ULONG64 CallbackData)
 {
     PIMAGEHLP_DEFERRED_SYMBOL_LOADW64 pData =
         (PIMAGEHLP_DEFERRED_SYMBOL_LOADW64)(UINT_PTR)CallbackData;
-    lprintf(L"%s deferred symbol load of: %s (hFile = %p)\n", szVerb, pData->FileName, pData->hFile);
-    return FALSE;
+    lprintf(L"%ls deferred symbol load of %ls\n", szVerb, pData->FileName);
 }
 
 
@@ -157,27 +156,28 @@ symCallback(HANDLE hProcess, ULONG ActionCode, ULONG64 CallbackData, ULONG64 Use
         return TRUE;
     }
 
-    if (1) {
-        if (ActionCode == CBA_DEFERRED_SYMBOL_LOAD_PARTIAL) {
-            PIMAGEHLP_DEFERRED_SYMBOL_LOADW64 pData =
-                (PIMAGEHLP_DEFERRED_SYMBOL_LOADW64)(UINT_PTR)CallbackData;
-            lprintf(L"error: partial symbol load of %s\n", pData->FileName);
-            return FALSE;
+    switch (ActionCode) {
+    case CBA_DEFERRED_SYMBOL_LOAD_PARTIAL: {
+        PIMAGEHLP_DEFERRED_SYMBOL_LOADW64 pData =
+            (PIMAGEHLP_DEFERRED_SYMBOL_LOADW64)(UINT_PTR)CallbackData;
+        lprintf(L"error: partial symbol load of %s\n", pData->FileName);
+        return FALSE;
+    }
+    case CBA_DEFERRED_SYMBOL_LOAD_START:
+        if (debugOptions.verbosity >= 2) {
+            symCallbackDeferedSymbol(L"Starting", CallbackData);
         }
-    } else {
-        // Debug partial symbols
-        switch (ActionCode) {
-        case CBA_DEFERRED_SYMBOL_LOAD_START:
-            return symCallbackDeferedSymbol(L"Starting", CallbackData);
-        case CBA_DEFERRED_SYMBOL_LOAD_COMPLETE:
-            return symCallbackDeferedSymbol(L"Completed", CallbackData);
-        case CBA_DEFERRED_SYMBOL_LOAD_FAILURE:
-            return symCallbackDeferedSymbol(L"Failed", CallbackData);
-        case CBA_DEFERRED_SYMBOL_LOAD_CANCEL:
-            return FALSE;
-        case CBA_DEFERRED_SYMBOL_LOAD_PARTIAL:
-            return symCallbackDeferedSymbol(L"Partial", CallbackData);
+        return FALSE;
+    case CBA_DEFERRED_SYMBOL_LOAD_COMPLETE:
+        if (debugOptions.verbosity >= 2) {
+            symCallbackDeferedSymbol(L"Completed", CallbackData);
         }
+        return FALSE;
+    case CBA_DEFERRED_SYMBOL_LOAD_FAILURE:
+        if (debugOptions.verbosity >= 2) {
+            symCallbackDeferedSymbol(L"Failed", CallbackData);
+        }
+        return FALSE;
     }
 
     return FALSE;
@@ -421,7 +421,7 @@ handleThreadNameException(const DEBUG_EVENT &DebugEvent, PPROCESS_INFO pProcessI
         MultiByteToWideChar(CP_ACP, 0, name.data(), (int)name.size(), &wname[0], cchName);
     }
 
-    if (debugOptions.verbose_flag) {
+    if (debugOptions.verbosity >= 1) {
         lprintf(L"THREAD_NAME PID=%lu TID=%lu dwThreadID=%lu szName=\"%ls\"\n",
                 DebugEvent.dwProcessId, DebugEvent.dwThreadId, dwThreadId, wname.c_str());
     }
@@ -523,7 +523,7 @@ writeDump(DWORD dwProcessId,
     filePath += L".dmp";
 
     WriteMinidump(filePath.c_str(), pProcessInfo->hProcess, dwProcessId, pExceptionParam,
-                  debugOptions.verbose_flag);
+                  debugOptions.verbosity >= 1);
 }
 
 
@@ -541,7 +541,7 @@ writeExceptionDump(DWORD dwProcessId,
     auto write = [&](PMINIDUMP_EXCEPTION_INFORMATION pExceptionParam) -> BOOL {
         if (szFilePath) {
             return WriteMinidump(szFilePath, pProcessInfo->hProcess, dwProcessId,
-                                 pExceptionParam, debugOptions.verbose_flag);
+                                 pExceptionParam, debugOptions.verbosity >= 1);
         }
         writeDump(dwProcessId, pProcessInfo, pExceptionParam);
         return TRUE;
@@ -626,7 +626,7 @@ readJitDebugInfo(HANDLE hProcess,
         return false;
     }
 
-    if (debugOptions.verbose_flag) {
+    if (debugOptions.verbosity >= 1) {
         lprintf(L"JIT_DEBUG_INFO dwSize=%lu dwProcessorArchitecture=%lu dwThreadID=%lu "
                 L"lpExceptionRecord=0x%I64x lpContextRecord=0x%I64x\n",
                 JitDebugInfo.dwSize, JitDebugInfo.dwProcessorArchitecture, JitDebugInfo.dwThreadID,
@@ -916,7 +916,7 @@ DebugMainLoop(void)
             // exceptions, remember to set the continuation
             // status parameter (dwContinueStatus). This value
             // is used by the ContinueDebugEvent function.
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"EXCEPTION PID=%lu TID=%lu ExceptionCode=0x%lx dwFirstChance=%lu\n",
                         DebugEvent.dwProcessId, DebugEvent.dwThreadId,
                         pExceptionRecord->ExceptionCode, DebugEvent.u.Exception.dwFirstChance);
@@ -1094,7 +1094,7 @@ DebugMainLoop(void)
         }
 
         case CREATE_THREAD_DEBUG_EVENT:
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"CREATE_THREAD PID=%lu TID=%lu\n", DebugEvent.dwProcessId,
                         DebugEvent.dwThreadId);
             }
@@ -1116,7 +1116,7 @@ DebugMainLoop(void)
                 lpImageName = szImageName;
             }
 
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"CREATE_PROCESS PID=%lu TID=%lu lpBaseOfImage=%p %ls\n",
                         DebugEvent.dwProcessId, DebugEvent.dwThreadId,
                         DebugEvent.u.CreateProcessInfo.lpBaseOfImage,
@@ -1146,7 +1146,7 @@ DebugMainLoop(void)
         }
 
         case EXIT_THREAD_DEBUG_EVENT:
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"EXIT_THREAD PID=%lu TID=%lu dwExitCode=0x%lx\n", DebugEvent.dwProcessId,
                         DebugEvent.dwThreadId, DebugEvent.u.ExitThread.dwExitCode);
             }
@@ -1173,7 +1173,7 @@ DebugMainLoop(void)
             break;
 
         case EXIT_PROCESS_DEBUG_EVENT: {
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"EXIT_PROCESS PID=%lu TID=%lu dwExitCode=0x%lx\n", DebugEvent.dwProcessId,
                         DebugEvent.dwThreadId, DebugEvent.u.ExitProcess.dwExitCode);
             }
@@ -1229,7 +1229,7 @@ DebugMainLoop(void)
                 lpImageName = szImageName;
             }
 
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"LOAD_DLL PID=%lu TID=%lu lpBaseOfDll=%p %ls\n", DebugEvent.dwProcessId,
                         DebugEvent.dwThreadId, DebugEvent.u.LoadDll.lpBaseOfDll,
                         lpImageName ? lpImageName : L"");
@@ -1243,7 +1243,7 @@ DebugMainLoop(void)
         }
 
         case UNLOAD_DLL_DEBUG_EVENT:
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"UNLOAD_DLL PID=%lu TID=%lu lpBaseOfDll=%p\n", DebugEvent.dwProcessId,
                         DebugEvent.dwThreadId, DebugEvent.u.UnloadDll.lpBaseOfDll);
             }
@@ -1256,11 +1256,11 @@ DebugMainLoop(void)
             break;
 
         case OUTPUT_DEBUG_STRING_EVENT: {
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"OUTPUT_DEBUG_STRING PID=%lu TID=%lu\n", DebugEvent.dwProcessId,
                         DebugEvent.dwThreadId);
             }
-            if (debugOptions.no_debug_string) break;
+            if (debugOptions.verbosity < 0) break;
 
             pProcessInfo = &g_Processes[DebugEvent.dwProcessId];
 
@@ -1278,7 +1278,7 @@ DebugMainLoop(void)
         }
 
         case RIP_EVENT:
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"RIP PID=%lu TID=%lu dwError=0x%lx dwType=%lu\n", DebugEvent.dwProcessId,
                         DebugEvent.dwThreadId, DebugEvent.u.RipInfo.dwError,
                         DebugEvent.u.RipInfo.dwType);
@@ -1286,7 +1286,7 @@ DebugMainLoop(void)
             break;
 
         default:
-            if (debugOptions.verbose_flag) {
+            if (debugOptions.verbosity >= 1) {
                 lprintf(L"EVENT%lu PID=%lu TID=%lu\n", DebugEvent.dwDebugEventCode,
                         DebugEvent.dwProcessId, DebugEvent.dwThreadId);
             }

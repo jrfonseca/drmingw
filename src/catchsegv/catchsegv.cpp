@@ -204,16 +204,16 @@ Usage(void)
     fputws(L"usage: catchsegv [options] -- <command-line>\n"
            L"\n"
            L"options:\n"
-           L"  -?|-h        displays command line help text\n"
-           L"  -v           enables verbose output from the debugger\n"
-           L"  -d           enables debugging output (for debugging catchsegv itself)\n"
-           L"  -t SECONDS   specifies a timeout in seconds\n"
-           L"  -1           dump stack on first chance exceptions\n"
-           L"  -m           ignore modal dialogs\n"
-           L"  -z           write minidumps\n"
-           L"  -Z DIRECTORY write minidumps to specified directory\n"
-           L"  -H           use debug heap\n"
-           L"  -q           silence messages from OutputDebugString\n",
+           L"  -?|-h, --help    displays command line help text\n"
+           L"  -v, --verbose    enables verbose output from the debugger (repeat for more)\n"
+           L"  -q, --quiet      no progress, nor messages from OutputDebugString\n"
+           L"  -d, --debug      enables debugging output (for debugging catchsegv itself)\n"
+           L"  -t SECONDS       specifies a timeout in seconds\n"
+           L"  -1               dump stack on first chance exceptions\n"
+           L"  -m               ignore modal dialogs\n"
+           L"  -z               write minidumps\n"
+           L"  -Z DIRECTORY     write minidumps to specified directory\n"
+           L"  -H               use debug heap\n",
            stderr);
 }
 
@@ -331,14 +331,19 @@ wmain(int argc, wchar_t **argv)
 
     bool debugHeap = false;
     while (1) {
-        int opt = getoptW(argc, argv, L"?1dhHmt:zZ:vq");
+        static const struct option long_options[] = {{L"help", 0, NULL, 'h'},
+                                                     {L"verbose", 0, NULL, 'v'},
+                                                     {L"quiet", 0, NULL, 'q'},
+                                                     {L"debug", 0, NULL, 'd'},
+                                                     {NULL, 0, NULL, 0}};
+        int opt = getoptW_long(argc, argv, L"?1dhHmt:zZ:vq", long_options, NULL);
 
         switch (opt) {
         case L'h':
             Usage();
             return 0;
         case L'v':
-            debugOptions.verbose_flag = true;
+            ++debugOptions.verbosity;
             break;
         case L'd':
             debugOptions.debug_flag = true;
@@ -363,7 +368,7 @@ wmain(int argc, wchar_t **argv)
             debugOptions.minidumpDir = optarg;
             break;
         case L'q':
-            debugOptions.no_debug_string = true;
+            debugOptions.verbosity = -1;
             break;
         case L'?':
             if (optopt == L'?') {
@@ -451,7 +456,7 @@ wmain(int argc, wchar_t **argv)
     // carry on if it fails (e.g., if nested jobs are not supported.)
     g_hJob = CreateJobObjectW(NULL, NULL);
     if (g_hJob && !AssignProcessToJobObject(g_hJob, ProcessInformation.hProcess)) {
-        if (debugOptions.verbose_flag) {
+        if (debugOptions.verbosity >= 1) {
             fwprintf(stderr, L"catchsegv: warning: failed to assign process to job (0x%08lx)\n",
                      GetLastError());
         }

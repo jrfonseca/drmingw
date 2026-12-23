@@ -161,7 +161,7 @@ class Tester:
         return values
 
     def testUsage(self, cwd):
-        for option in ('-h', '-?'):
+        for option in ('-h', '-?', '--help'):
             description = 'catchsegv %s' % option
             result = self.run([self.catchsegvExe, option], cwd)
             self.checkExitCode(result, 0, description)
@@ -219,10 +219,30 @@ class Tester:
         self.checkExitCode(result, 0, description)
         self.checkLine(result, pattern, description)
 
-        description = 'catchsegv -q'
-        result = self.catchsegv(['-q'], ['output_debug_string'], cwd)
-        self.checkExitCode(result, 0, description)
+        for option in ('-q', '--quiet'):
+            description = 'catchsegv %s' % option
+            result = self.catchsegv([option], ['output_debug_string'], cwd)
+            self.checkExitCode(result, 0, description)
+            self.checkLine(result, pattern, description, present=False)
+
+    def testVerbosity(self, cwd):
+        # Under Wine, mgwhelp resolves every frame without DbgHelp loading
+        # the module's symbols, so there are no deferred symbol loads.
+        pattern = r'^Completed deferred symbol load of .*\.dll$'
+
+        description = 'catchsegv -v'
+        result = self.catchsegv(['-v'], ['crash'], cwd)
+        self.checkExitCode(result, EXCEPTION_ACCESS_VIOLATION, description)
+        self.checkLine(result, r'^EXCEPTION PID=', description)
         self.checkLine(result, pattern, description, present=False)
+
+        for options in (['-v', '-v'], ['-vv'], ['--verbose', '--verbose']):
+            description = 'catchsegv %s' % ' '.join(options)
+            result = self.catchsegv(options, ['crash'], cwd)
+            self.checkExitCode(result, EXCEPTION_ACCESS_VIOLATION, description)
+            if not self.wine:
+                self.checkLine(result, pattern, description)
+            self.checkLine(result, r'!FaultingFunction\+0x', description)
 
     def testDebugHeap(self, cwd):
         description = 'catchsegv without -H'

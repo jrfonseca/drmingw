@@ -64,7 +64,7 @@ The following table describes the Dr. Mingw command-line options.  All command-l
 | **-e** _event_ | **--event=**_event_    | Signal an event after process is attached |
 | **-j** _address_ | **--jdinfo=**_address_ | Report the exception of the [`JIT_DEBUG_INFO`](https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/-jdinfo--use-jit-debug-info-) at the given (hexadecimal) address of the process, rather than waiting for the exception to be raised again.  Registered by **-i**, except under Wine, which doesn't pass it. |
 | **-b**         | **--breakpoints**      | Treat breakpoints as exceptions |
-| **-v**         | **--verbose**          | Verbose output |
+| **-v**         | **--verbose**          | Verbose output.  Repeat it for more (e.g., each symbol load). |
 
 ## MgwHelp
 
@@ -170,16 +170,16 @@ Here's the how to use it:
     usage: catchsegv [options] -- <command-line>
 
     options:
-      -?|-h        displays command line help text
-      -v           enables verbose output from the debugger
-      -d           enables debugging output (for debugging catchsegv itself)
-      -t SECONDS   specifies a timeout in seconds
-      -1           dump stack on first chance exceptions
-      -m           ignore modal dialogs
-      -z           write minidumps
-      -Z DIRECTORY write minidumps to specified directory
-      -H           use debug heap
-      -q           silence messages from OutputDebugString
+      -?|-h, --help    displays command line help text
+      -v, --verbose    enables verbose output from the debugger (repeat for more)
+      -q, --quiet      no progress, nor messages from OutputDebugString
+      -d, --debug      enables debugging output (for debugging catchsegv itself)
+      -t SECONDS       specifies a timeout in seconds
+      -1               dump stack on first chance exceptions
+      -m               ignore modal dialogs
+      -z               write minidumps
+      -Z DIRECTORY     write minidumps to specified directory
+      -H               use debug heap
 
 ## Frequently Asked Questions
 

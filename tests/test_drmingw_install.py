@@ -186,6 +186,10 @@ class Tester:
         self.checkSuccess(self.runDrMingw(['-i', '-v']), 'install verbose')
         self.checkInstalled(' -v', 'install verbose')
 
+    def testInstallVerbosity(self):
+        self.checkSuccess(self.runDrMingw(['-i', '-v', '-v']), 'install extra verbose')
+        self.checkInstalled(' -v -v', 'install extra verbose')
+
     def testJit(self):
         '''Have each child crash, for the system to launch the installed drmingw.'''
         if not self.testDrMingw:

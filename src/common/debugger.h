@@ -24,7 +24,7 @@
 
 struct DebugOptions {
     bool breakpoint_flag = false; // Treat breakpoints as exceptions
-    bool verbose_flag = false;    // Verbose output
+    int verbosity = 0; // -1 quiet, 0 default, 1 verbose, 2 extra verbose
     bool debug_flag = false;
     bool first_chance = false;
     bool minidump = false;
@@ -32,7 +32,6 @@ struct DebugOptions {
     HANDLE hEvent = nullptr; // Signal an event after process is attached
     DWORD dwThreadId = 0;    // Resume thread after process is attached
     ULONG64 jitDebugInfo = 0;     // Address of the debuggee's JIT_DEBUG_INFO
-    bool no_debug_string = false; // Silence OutputDebugString messages
     bool hold = false; // Hold the debuggee after an unhandled exception, until released
 };
 
