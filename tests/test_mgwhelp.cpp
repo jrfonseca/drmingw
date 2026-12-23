@@ -235,16 +235,16 @@ loadModule(HANDLE hProcess, HMODULE hModule)
 
 
 
-// Whether nothing else has the file open, so that it can be overwritten.
+// Whether the copy of this executable can be overwritten, as rebuilding it
+// would.  Windows refuses to while a mapping of it remains, whereas merely
+// opening it exclusively succeeds once the mapping's file handle is closed.
 static bool
-isUnlocked(const char *szFileName)
+canOverwrite(const char *szSelf, const char *szCopy)
 {
-    HANDLE hFile = CreateFileA(szFileName, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                               FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hFile == INVALID_HANDLE_VALUE) {
+    if (!CopyFileA(szSelf, szCopy, FALSE)) {
+        test_diagnostic_last_error();
         return false;
     }
-    CloseHandle(hFile);
     return true;
 }
 
@@ -462,7 +462,7 @@ main(int argc, char **argv)
         if (bLoaded) {
             ok = SymUnloadModule64(hProcess, (DWORD64)(UINT_PTR)pBase);
             test_line(ok, "SymUnloadModule64()");
-            test_line(isUnlocked(szCopy), "module file released by SymUnloadModule64");
+            test_line(canOverwrite(szSelf, szCopy), "module file released by SymUnloadModule64");
 
             // And all their handles, which DbgHelp may have opened for good
             // on the first load.  At another base, so that a module which
@@ -496,7 +496,7 @@ main(int argc, char **argv)
         }
 
         if (bLoaded) {
-            test_line(isUnlocked(szCopy), "module file released by SymCleanup");
+            test_line(canOverwrite(szSelf, szCopy), "module file released by SymCleanup");
         }
         VirtualFree(pBase, 0, MEM_RELEASE);
     }

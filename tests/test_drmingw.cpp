@@ -954,19 +954,14 @@ testAttachByName(const wchar_t *szChild, const wchar_t *szDrMingw)
 }
 
 
-// Whether nothing else has the file open, so that it can be overwritten.
-// Only native Windows enforces it: Wine lets files with mappings be opened
-// for writing exclusively.
+// Whether the copy of the child can be overwritten, as rebuilding it would.
+// Windows refuses to while a mapping of it remains, whereas merely opening it
+// exclusively succeeds once the mapping's file handle is closed.  Wine allows
+// both.
 static bool
-isUnlocked(const wchar_t *szFileName)
+canOverwrite(const wchar_t *szChild, const wchar_t *szCopy)
 {
-    HANDLE hFile = CreateFileW(szFileName, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                               FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hFile == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    CloseHandle(hFile);
-    return true;
+    return CopyFileW(szChild, szCopy, FALSE) != FALSE;
 }
 
 
@@ -1048,7 +1043,8 @@ testTerminate(const wchar_t *szChild, const wchar_t *szDrMingw)
 
         // drmingw releases the child's files once it handles its exit
         dwStart = GetTickCount();
-        while (!(ok = isUnlocked(copy.c_str())) && GetTickCount() - dwStart < TIMEOUT_MS) {
+        while (!(ok = canOverwrite(szChild, copy.c_str())) &&
+               GetTickCount() - dwStart < TIMEOUT_MS) {
             Sleep(100);
         }
         test_line(ok, "child executable released");
