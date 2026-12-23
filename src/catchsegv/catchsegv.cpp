@@ -42,11 +42,71 @@
 #include "getoptW.h"
 
 
+// Characters of the status line shown on the console, if any
+static size_t g_cchStatus = 0;
+static bool g_bAtLineStart = true;
+
+
+static void
+clearStatus(void)
+{
+    if (g_cchStatus) {
+        fwprintf(stderr, L"\r%*ls\r", (int)g_cchStatus, L"");
+        g_cchStatus = 0;
+    }
+}
+
+
 static void
 outputCallback(const wchar_t *s)
 {
+    clearStatus();
     fputws(s, stderr);
+    size_t len = wcslen(s);
+    if (len) {
+        g_bAtLineStart = s[len - 1] == L'\n';
+    }
     fflush(stderr);
+}
+
+
+// Show progress on a single line, which the next output replaces.  A finished
+// status (100%) just clears it, as is the output that follows.
+static void
+statusCallback(const wchar_t *szText, int nPercent, BOOL bError)
+{
+    if (!g_bAtLineStart) {
+        return;
+    }
+
+    clearStatus();
+    if (!szText || nPercent >= 100) {
+        fflush(stderr);
+        return;
+    }
+
+    size_t cchMax = 79;
+    CONSOLE_SCREEN_BUFFER_INFO csbi;
+    if (GetConsoleScreenBufferInfo(GetStdHandle(STD_ERROR_HANDLE), &csbi) &&
+        csbi.dwSize.X > 1) {
+        cchMax = csbi.dwSize.X - 1;
+    }
+    std::wstring text(szText);
+    if (text.size() > cchMax) {
+        text.resize(cchMax);
+    }
+
+    fputws(text.c_str(), stderr);
+    fflush(stderr);
+    g_cchStatus = text.size();
+}
+
+
+static bool
+isConsole(HANDLE hHandle)
+{
+    DWORD dwMode;
+    return GetFileType(hHandle) == FILE_TYPE_CHAR && GetConsoleMode(hHandle, &dwMode);
 }
 
 
@@ -418,6 +478,9 @@ wmain(int argc, wchar_t **argv)
     }
 
     setDumpCallback(&outputCallback);
+    if (debugOptions.verbosity >= 0 && isConsole(GetStdHandle(STD_ERROR_HANDLE))) {
+        setStatusCallback(&statusCallback);
+    }
 
     SetConsoleCtrlHandler(&consoleCtrlHandler, TRUE);
 
