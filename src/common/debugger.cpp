@@ -52,6 +52,15 @@ typedef struct _IMAGEHLP_DEFERRED_SYMBOL_LOADW64 {
 #endif
 
 
+// IMAGEHLP_CBA_EVENTW, which MinGW-w64 lacks, as the W callbacks get it
+struct CbaEventW {
+    DWORD severity;
+    DWORD code;
+    PCWSTR desc;
+    PVOID object;
+};
+
+
 EXTERN_C BOOL IMAGEAPI SymRegisterCallbackW64(HANDLE, PSYMBOL_REGISTERED_CALLBACK64, ULONG64);
 
 
@@ -148,11 +157,49 @@ symCallbackDeferedSymbol(const wchar_t *szVerb, ULONG64 CallbackData)
 }
 
 
+// Module whose deferred symbol load is in progress, if any
+static std::wstring g_SymbolLoadModule;
+
+
+// Report the percent that symsrv gives (e.g., "... 42 percent") while it
+// downloads the symbols of the module being loaded
+static void
+reportSymbolDownload(LPCWSTR szText)
+{
+    if (g_SymbolLoadModule.empty() || !szText) {
+        return;
+    }
+    LPCWSTR pszPercent = wcsstr(szText, L" percent");
+    if (!pszPercent) {
+        return;
+    }
+    LPCWSTR p = pszPercent;
+    while (p > szText && p[-1] >= L'0' && p[-1] <= L'9') {
+        --p;
+    }
+    if (p == pszPercent) {
+        return;
+    }
+    int nPercent = _wtoi(p);
+    if (nPercent < 0 || nPercent > 100) {
+        return;
+    }
+
+    wchar_t szStatus[MAX_PATH + 64];
+    _snwprintf(szStatus, _countof(szStatus), L"Downloading symbols for %ls\u2026 %i%%",
+               g_SymbolLoadModule.c_str(), nPercent);
+    szStatus[_countof(szStatus) - 1] = L'\0';
+    reportStatus(szStatus, nPercent, FALSE);
+}
+
+
 static BOOL CALLBACK
 symCallback(HANDLE hProcess, ULONG ActionCode, ULONG64 CallbackData, ULONG64 UserContext)
 {
     if (ActionCode == CBA_DEBUG_INFO) {
-        lprintf(L"%s", (LPCWSTR)(UINT_PTR)CallbackData);
+        LPCWSTR szText = (LPCWSTR)(UINT_PTR)CallbackData;
+        reportSymbolDownload(szText);
+        lprintf(L"%s", szText);
         return TRUE;
     }
 
@@ -163,21 +210,35 @@ symCallback(HANDLE hProcess, ULONG ActionCode, ULONG64 CallbackData, ULONG64 Use
         lprintf(L"error: partial symbol load of %s\n", pData->FileName);
         return FALSE;
     }
-    case CBA_DEFERRED_SYMBOL_LOAD_START:
+    case CBA_DEFERRED_SYMBOL_LOAD_START: {
         if (debugOptions.verbosity >= 2) {
             symCallbackDeferedSymbol(L"Starting", CallbackData);
         }
+        PIMAGEHLP_DEFERRED_SYMBOL_LOADW64 pData =
+            (PIMAGEHLP_DEFERRED_SYMBOL_LOADW64)(UINT_PTR)CallbackData;
+        g_SymbolLoadModule = getBaseNameW(pData->FileName);
         return FALSE;
+    }
     case CBA_DEFERRED_SYMBOL_LOAD_COMPLETE:
         if (debugOptions.verbosity >= 2) {
             symCallbackDeferedSymbol(L"Completed", CallbackData);
         }
+        g_SymbolLoadModule.clear();
         return FALSE;
     case CBA_DEFERRED_SYMBOL_LOAD_FAILURE:
         if (debugOptions.verbosity >= 2) {
             symCallbackDeferedSymbol(L"Failed", CallbackData);
         }
+        g_SymbolLoadModule.clear();
         return FALSE;
+    case CBA_DEFERRED_SYMBOL_LOAD_CANCEL:
+        g_SymbolLoadModule.clear();
+        return FALSE;
+    case CBA_EVENT: {
+        const CbaEventW *pEvent = (const CbaEventW *)(UINT_PTR)CallbackData;
+        reportSymbolDownload(pEvent->desc);
+        return FALSE;
+    }
     }
 
     return FALSE;
@@ -522,6 +583,7 @@ writeDump(DWORD dwProcessId,
     filePath += std::to_wstring(dwProcessId);
     filePath += L".dmp";
 
+    reportStatus(L"Writing minidump\u2026", -1, FALSE);
     WriteMinidump(filePath.c_str(), pProcessInfo->hProcess, dwProcessId, pExceptionParam,
                   debugOptions.verbosity >= 1);
 }
@@ -764,6 +826,8 @@ holdProcess(DWORD dwProcessId,
             PEXCEPTION_RECORD pExceptionRecord,
             const CONTEXT *pContext)
 {
+    reportStatus(L"Done.", 100, FALSE);
+
     if (!debugOptions.hold || !g_hRelease) {
         return;
     }
@@ -975,6 +1039,7 @@ DebugMainLoop(void)
                         // for it to be raised again, which isn't guaranteed.
                         if (bJitDebugInfo) {
                             BusyGuard busyGuard;
+                            reportStatus(L"Dumping stacks\u2026", -1, FALSE);
                             HANDLE hProcess = pProcessInfo->hProcess;
                             HANDLE hThread = pProcessInfo->Threads[dwJitThreadId].hThread;
                             dumpException(hProcess, &JitExceptionRecord);
@@ -1036,6 +1101,7 @@ DebugMainLoop(void)
             }
 
             BusyGuard busyGuard;
+            reportStatus(L"Dumping stacks\u2026", -1, FALSE);
 
             dumpException(pProcessInfo->hProcess, &DebugEvent.u.Exception.ExceptionRecord);
 

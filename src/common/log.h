@@ -29,6 +29,17 @@ setDumpCallback(DumpCallback cb);
 EXTERN_C int
 lprintf(const wchar_t *format, ...);
 
+// Report progress, or an outcome, for a status line.  nPercent is 0 to 100,
+// or -1 when unknown, and a null szText clears the status.  Called from the
+// thread that dumps.
+typedef void (*StatusCallback)(const wchar_t *szText, int nPercent, BOOL bError);
+
+EXTERN_C void
+setStatusCallback(StatusCallback cb);
+
+EXTERN_C void
+reportStatus(const wchar_t *szText, int nPercent, BOOL bError);
+
 EXTERN_C void
 dumpException(HANDLE hProcess, PEXCEPTION_RECORD pExceptionRecord);
 

@@ -83,6 +83,25 @@ lprintf(const wchar_t *format, ...)
 }
 
 
+static StatusCallback g_StatusCb = nullptr;
+
+
+void
+setStatusCallback(StatusCallback cb)
+{
+    g_StatusCb = cb;
+}
+
+
+void
+reportStatus(const wchar_t *szText, int nPercent, BOOL bError)
+{
+    if (g_StatusCb) {
+        g_StatusCb(szText, nPercent, bError);
+    }
+}
+
+
 static BOOL
 dumpSourceCode(LPCWSTR lpFileName, DWORD dwLineNumber);
 
@@ -508,6 +527,23 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
         if (!stackWalk(MachineType, hProcess, hThread, &StackFrame, &Context))
             break;
 
+        DWORD64 AddrPC = StackFrame.AddrPC.Offset;
+        HMODULE hModule = (HMODULE)(INT_PTR)SymGetModuleBase64(hProcess, AddrPC);
+        wchar_t szModule[MAX_PATH];
+        if (hModule && !GetModuleFileNameExW(hProcess, hModule, szModule, _countof(szModule))) {
+            hModule = nullptr;
+        }
+
+        // Looking up the first frame of a module can take long (e.g., to
+        // read its DWARF, or download its PDB)
+        if (hModule && g_StackModules.insert((DWORD64)(INT_PTR)hModule).second) {
+            wchar_t szStatus[MAX_PATH + 64];
+            _snwprintf(szStatus, _countof(szStatus), L"Loading symbols for %ls\u2026",
+                       getBaseNameW(szModule));
+            szStatus[_countof(szStatus) - 1] = L'\0';
+            reportStatus(szStatus, -1, FALSE);
+        }
+
         if (MachineType == IMAGE_FILE_MACHINE_I386) {
             lprintf(L"%08lX %08lX %08lX %08lX", (DWORD)StackFrame.AddrPC.Offset,
                     (DWORD)StackFrame.Params[0], (DWORD)StackFrame.Params[1],
@@ -521,13 +557,8 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
         BOOL bLine = FALSE;
         DWORD dwOffsetFromSymbol = 0;
 
-        DWORD64 AddrPC = StackFrame.AddrPC.Offset;
-        HMODULE hModule = (HMODULE)(INT_PTR)SymGetModuleBase64(hProcess, AddrPC);
-        wchar_t szModule[MAX_PATH];
-        if (hModule && GetModuleFileNameExW(hProcess, hModule, szModule, _countof(szModule))) {
+        if (hModule) {
             lprintf(L"  %ls", getBaseNameW(szModule));
-
-            g_StackModules.insert((DWORD64)(INT_PTR)hModule);
 
             ULONG SymFlags = 0;
             bSymbol = GetSymFromAddr(hProcess, AddrPC + nudge, szSymName, MAX_SYM_NAME_SIZE,
