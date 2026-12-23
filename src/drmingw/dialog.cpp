@@ -18,6 +18,8 @@
 
 #include <stdlib.h>
 
+#include <algorithm>
+
 #include <windows.h>
 #include <windowsx.h>
 #include <commdlg.h>
@@ -31,9 +33,167 @@
 static HINSTANCE g_hInstance = NULL;
 
 static HWND g_hWnd = NULL;
+static HWND g_hStatus = NULL;
 
 
 #define WM_USER_APPEND_TEXT (WM_USER + 1)
+#define WM_USER_SET_STATUS (WM_USER + 2)
+
+
+/*
+ * Status bar
+ *
+ * A window of our own, rather than a status bar control, whose owner-drawn
+ * parts lose their text, so that the text can still be read with WM_GETTEXT.
+ */
+
+#define STATUS_TIMER_ID 1
+#define STATUS_TIMER_MS 30
+
+static const COLORREF g_crStatusFill = RGB(0xCC, 0xE4, 0xF7);
+static const COLORREF g_crStatusError = RGB(0xC0, 0x00, 0x00);
+
+static HFONT g_hStatusFont = NULL;
+static int g_cyStatus = 0;
+static int g_nStatusPercent = STATUS_NO_PROGRESS;
+static BOOL g_bStatusError = FALSE;
+static unsigned g_uStatusTick = 0;
+
+
+static void
+paintStatus(HWND hwnd, HDC hdc)
+{
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    int cx = rc.right - rc.left;
+    int cy = rc.bottom - rc.top;
+    if (cx <= 0 || cy <= 0) {
+        return;
+    }
+
+    // Draw off screen, so that the moving band doesn't flicker
+    HDC hdcMem = CreateCompatibleDC(hdc);
+    HBITMAP hbm = CreateCompatibleBitmap(hdc, cx, cy);
+    HGDIOBJ hbmOld = SelectObject(hdcMem, hbm);
+
+    FillRect(hdcMem, &rc, GetSysColorBrush(COLOR_3DFACE));
+
+    wchar_t szText[1024];
+    int cchText = GetWindowTextW(hwnd, szText, _countof(szText));
+
+    if (cchText > 0 && !g_bStatusError && g_nStatusPercent != STATUS_NO_PROGRESS) {
+        RECT rcFill = rc;
+        if (g_nStatusPercent >= 0) {
+            rcFill.right = rc.left + MulDiv(cx, std::min(g_nStatusPercent, 100), 100);
+        } else {
+            int cxBand = std::max(cx / 4, 1);
+            int nStep = std::max(cx / 50, 1);
+            rcFill.left = rc.left + (int)((g_uStatusTick * nStep) % (unsigned)(cx + cxBand)) - cxBand;
+            rcFill.right = rcFill.left + cxBand;
+        }
+        HBRUSH hbrFill = CreateSolidBrush(g_crStatusFill);
+        FillRect(hdcMem, &rcFill, hbrFill);
+        DeleteObject(hbrFill);
+    }
+
+    DrawEdge(hdcMem, &rc, BDR_SUNKENOUTER, BF_TOP);
+
+    if (cchText > 0) {
+        HGDIOBJ hFontOld = SelectObject(hdcMem, g_hStatusFont ? g_hStatusFont : GetStockObject(DEFAULT_GUI_FONT));
+        SetBkMode(hdcMem, TRANSPARENT);
+        SetTextColor(hdcMem, g_bStatusError ? g_crStatusError : RGB(0x20, 0x20, 0x20));
+        RECT rcText = rc;
+        InflateRect(&rcText, -cy / 3, 0);
+        DrawTextW(hdcMem, szText, cchText, &rcText,
+                  DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(hdcMem, hFontOld);
+    }
+
+    BitBlt(hdc, 0, 0, cx, cy, hdcMem, 0, 0, SRCCOPY);
+
+    SelectObject(hdcMem, hbmOld);
+    DeleteObject(hbm);
+    DeleteDC(hdcMem);
+}
+
+
+static LRESULT CALLBACK
+StatusWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    switch (Message) {
+    case WM_CREATE: {
+        NONCLIENTMETRICSW ncm;
+        ZeroMemory(&ncm, sizeof ncm);
+        ncm.cbSize = sizeof ncm;
+        if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0)) {
+            g_hStatusFont = CreateFontIndirectW(&ncm.lfStatusFont);
+        }
+        HDC hdc = GetDC(hwnd);
+        HGDIOBJ hFontOld = SelectObject(hdc, g_hStatusFont ? g_hStatusFont : GetStockObject(DEFAULT_GUI_FONT));
+        TEXTMETRICW tm;
+        int cyText = GetTextMetricsW(hdc, &tm) ? tm.tmHeight : 16;
+        SelectObject(hdc, hFontOld);
+        ReleaseDC(hwnd, hdc);
+        g_cyStatus = cyText + cyText / 2;
+        return 0;
+    }
+    case WM_USER_SET_STATUS: {
+        LPWSTR szText = (LPWSTR)lParam;
+        g_nStatusPercent = (short)LOWORD(wParam);
+        g_bStatusError = HIWORD(wParam) != 0;
+        SetWindowTextW(hwnd, szText ? szText : L"");
+        if (szText && !g_bStatusError && g_nStatusPercent < 0 &&
+            g_nStatusPercent != STATUS_NO_PROGRESS) {
+            SetTimer(hwnd, STATUS_TIMER_ID, STATUS_TIMER_MS, NULL);
+        } else {
+            KillTimer(hwnd, STATUS_TIMER_ID);
+        }
+        free(szText);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wParam == STATUS_TIMER_ID) {
+            ++g_uStatusTick;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    case WM_SIZE:
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        paintStatus(hwnd, hdc);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_DESTROY:
+        KillTimer(hwnd, STATUS_TIMER_ID);
+        if (g_hStatusFont) {
+            DeleteObject(g_hStatusFont);
+            g_hStatusFont = NULL;
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, Message, wParam, lParam);
+}
+
+
+// The window procedure frees szBuf
+// NOLINTBEGIN(clang-analyzer-unix.Malloc)
+void
+setStatus(LPCWSTR szText, int nPercent, BOOL bError)
+{
+    wchar_t *szBuf = szText ? wcsdup(szText) : nullptr;
+    WPARAM wParam = MAKEWPARAM((WORD)(short)nPercent, bError ? 1 : 0);
+    if (!PostMessage(g_hStatus, WM_USER_SET_STATUS, wParam, (LPARAM)szBuf)) {
+        free(szBuf);
+    }
+}
+// NOLINTEND(clang-analyzer-unix.Malloc)
 
 static INT_PTR CALLBACK
 AboutDlgProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
@@ -142,6 +302,9 @@ WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
         SetWindowFont(GetDlgItem(hwnd, IDC_MESSAGE), hFont, TRUE);
 
         Edit_LimitText(GetDlgItem(hwnd, IDC_MESSAGE), ~0);
+
+        g_hStatus = CreateWindowExW(0, L"DrMingwStatus", L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
+                                    hwnd, (HMENU)IDC_STATUS, g_hInstance, NULL);
         break;
     }
     case WM_USER_APPEND_TEXT: {
@@ -155,8 +318,13 @@ WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
         break;
     }
     case WM_SIZE:
-        if (wParam != SIZE_MINIMIZED)
-            MoveWindow(GetDlgItem(hwnd, IDC_MESSAGE), 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
+        if (wParam != SIZE_MINIMIZED) {
+            int cx = LOWORD(lParam);
+            int cy = HIWORD(lParam);
+            int cyStatus = std::min(g_cyStatus, cy);
+            MoveWindow(GetDlgItem(hwnd, IDC_MESSAGE), 0, 0, cx, cy - cyStatus, TRUE);
+            MoveWindow(g_hStatus, 0, cy - cyStatus, cx, cyStatus, TRUE);
+        }
         break;
     case WM_INITMENUPOPUP: {
         UINT uEnable = MF_BYCOMMAND | (DebugIsHolding() ? MF_ENABLED : MF_GRAYED);
@@ -276,6 +444,19 @@ createDialog(void)
     WndClass.hIconSm = LoadIcon(g_hInstance, MAKEINTRESOURCE(IDI_MAINICON));
 
     if (!RegisterClassExW(&WndClass)) {
+        ErrorMessageBox(L"RegisterClassEx: %ls", LastErrorMessage());
+        exit(EXIT_FAILURE);
+    }
+
+    WNDCLASSEXW StatusClass;
+    ZeroMemory(&StatusClass, sizeof StatusClass);
+    StatusClass.cbSize = sizeof StatusClass;
+    StatusClass.style = CS_HREDRAW | CS_VREDRAW;
+    StatusClass.lpfnWndProc = StatusWndProc;
+    StatusClass.hInstance = g_hInstance;
+    StatusClass.hCursor = LoadCursor(NULL, IDC_ARROW);
+    StatusClass.lpszClassName = L"DrMingwStatus";
+    if (!RegisterClassExW(&StatusClass)) {
         ErrorMessageBox(L"RegisterClassEx: %ls", LastErrorMessage());
         exit(EXIT_FAILURE);
     }

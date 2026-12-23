@@ -204,6 +204,21 @@ getProcessIdByName(const wchar_t *szProcessName)
 }
 
 
+// Status while the debugger waits on the debuggee
+static wchar_t g_szIdleStatus[64];
+
+
+static void
+statusCallback(const wchar_t *szText, int nPercent, BOOL bError)
+{
+    if (szText) {
+        setStatus(szText, nPercent, bError);
+    } else {
+        setStatus(g_szIdleStatus, STATUS_NO_PROGRESS, FALSE);
+    }
+}
+
+
 static unsigned __stdcall
 debugThread(void *arg)
 {
@@ -217,9 +232,17 @@ debugThread(void *arg)
 
     setDumpCallback(appendText);
 
+    _snwprintf(g_szIdleStatus, _countof(g_szIdleStatus), L"Attached to process %lu.",
+               dwProcessId);
+    g_szIdleStatus[_countof(g_szIdleStatus) - 1] = L'\0';
+    setStatus(g_szIdleStatus, STATUS_NO_PROGRESS, FALSE);
+    setStatusCallback(statusCallback);
+
     SetSymOptions(debugOptions.debug_flag);
 
     DebugMainLoop();
+
+    setStatus(L"Done.", 100, FALSE);
     return 0;
 }
 

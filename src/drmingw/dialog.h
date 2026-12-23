@@ -24,6 +24,14 @@
 void
 appendText(LPCWSTR szText);
 
+// For a status without progress, rather than one of unknown progress (-1)
+#define STATUS_NO_PROGRESS (-2)
+
+// Show szText, or nothing if null, in the status bar, with a progress of
+// nPercent.  Can be called from any thread.
+void
+setStatus(LPCWSTR szText, int nPercent, BOOL bError);
+
 void
 createDialog(void);
 
