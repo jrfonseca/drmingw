@@ -204,6 +204,9 @@ getProcessIdByName(const wchar_t *szProcessName)
 }
 
 
+static BOOL g_bDebugPrivilege = FALSE;
+
+
 // Status while the debugger waits on the debuggee
 static wchar_t g_szIdleStatus[64];
 
@@ -226,7 +229,12 @@ debugThread(void *arg)
 
     // attach debuggee
     if (!DebugActiveProcess(dwProcessId)) {
-        ErrorMessageBox(L"DebugActiveProcess: %ls", LastErrorMessage());
+        wchar_t szStatus[512];
+        _snwprintf(szStatus, _countof(szStatus), L"Failed to attach to process %lu: %ls%ls",
+                   dwProcessId, LastErrorMessage(),
+                   g_bDebugPrivilege ? L"" : L" (no debug privileges)");
+        szStatus[_countof(szStatus) - 1] = L'\0';
+        setStatus(szStatus, STATUS_NO_PROGRESS, TRUE);
         return 0;
     }
 
@@ -425,11 +433,7 @@ wmain(int argc, wchar_t **argv)
     if (process_id_given) {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 
-        if (!ObtainSeDebugPrivilege())
-            MessageBoxW(NULL,
-                        L"An error occurred while obtaining debug privileges.\nDrMingw will not "
-                        L"debug system processes.",
-                        L"DrMingw", MB_OK | MB_ICONERROR);
+        g_bDebugPrivilege = ObtainSeDebugPrivilege();
 
         createDialog();
 

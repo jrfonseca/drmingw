@@ -40,6 +40,12 @@ FormatErrorMessage(DWORD dwMessageId)
         szMsgBuf[_countof(szMsgBuf) - 1] = L'\0';
     }
 
+    // Strip the trailing line break, for single line uses
+    size_t len = wcslen(szMsgBuf);
+    while (len && (szMsgBuf[len - 1] == L'\r' || szMsgBuf[len - 1] == L'\n')) {
+        szMsgBuf[--len] = L'\0';
+    }
+
     return szMsgBuf;
 }
 

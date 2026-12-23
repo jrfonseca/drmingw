@@ -237,6 +237,37 @@ waitForText(HWND hEdit, const wchar_t *szNeedle, size_t count)
 }
 
 
+// Wait for the status bar's text to start with the given prefix.
+static std::wstring
+waitForStatus(HWND hStatus, const wchar_t *szPrefix)
+{
+    std::wstring text;
+    DWORD dwStart = GetTickCount();
+    do {
+        text = getWindowText(hStatus);
+        if (text.compare(0, wcslen(szPrefix), szPrefix) == 0) {
+            break;
+        }
+        Sleep(100);
+    } while (GetTickCount() - dwStart < TIMEOUT_MS);
+    return text;
+}
+
+
+static bool
+checkStatus(HWND hWnd, const wchar_t *szPrefix, const char *szDescription)
+{
+    HWND hStatus = waitForDlgItem(hWnd, IDC_STATUS);
+    std::wstring text = hStatus ? waitForStatus(hStatus, szPrefix) : std::wstring();
+    bool ok = text.compare(0, wcslen(szPrefix), szPrefix) == 0;
+    test_line(ok, "%s status \"%ls\"", szDescription, szPrefix);
+    if (!ok) {
+        test_diagnostic("got \"%ls\"", text.c_str());
+    }
+    return ok;
+}
+
+
 // Get a rich edit control's selected text.  EM_GETSELTEXT is not marshalled
 // across processes, so the buffer must live in the control's process.
 static std::wstring
@@ -818,8 +849,8 @@ testMessageBox(const wchar_t *szDrMingw,
 }
 
 
-// Attach to a process which doesn't exist, which shows an error message box,
-// with Abort, Retry, and Ignore buttons.
+// Attach to a process which doesn't exist, which reports the error in the
+// status bar, rather than in a message box.
 static void
 testAttachFailure(const wchar_t *szDrMingw)
 {
@@ -830,32 +861,21 @@ testAttachFailure(const wchar_t *szDrMingw)
         return;
     }
 
-    HWND hDlg;
-    std::wstring text;
-    while ((hDlg = waitForWindow(pi.dwProcessId, L"#32770")) != NULL) {
-        text = getDialogText(hDlg);
-        // Without administrator privileges, drmingw first warns it can't
-        // obtain debug privileges.
-        if (text.find(L"debug privileges") == std::wstring::npos) {
-            break;
-        }
-        test_diagnostic("%ls", text.c_str());
-        dismissDialog(hDlg, IDOK);
-    }
-    test_line(hDlg != NULL, "drmingw %ls error message box", szArgs);
-    if (hDlg) {
-        bool ok = text.find(L"DebugActiveProcess: ") != std::wstring::npos;
-        test_line(ok, "drmingw %ls error message", szArgs);
-        if (!ok) {
-            test_diagnostic("got \"%ls\"", text.c_str());
-        }
-        test_line(dismissDialog(hDlg, IDIGNORE), "drmingw %ls error message box ignored", szArgs);
-    }
-
     // drmingw remains, waiting for the user to close its window
     HWND hWnd = waitForWindow(pi.dwProcessId, L"DrMingw");
     test_line(hWnd != NULL, "drmingw window");
     if (hWnd) {
+        checkStatus(hWnd, L"Failed to attach to process 2147483644: ", "drmingw -p 2147483644");
+
+        FindWindowData data = {pi.dwProcessId, L"#32770", NULL, NULL};
+        EnumWindows(findWindowProc, reinterpret_cast<LPARAM>(&data));
+        HWND hDlg = data.hWnd;
+        test_line(hDlg == NULL, "drmingw %ls shows no message box", szArgs);
+        if (hDlg) {
+            test_diagnostic("%ls", getDialogText(hDlg).c_str());
+            dismissDialog(hDlg, IDOK);
+        }
+
         PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_EXIT, 0), 0);
     }
 

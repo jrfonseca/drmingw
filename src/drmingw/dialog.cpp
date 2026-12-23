@@ -224,6 +224,16 @@ appendText(LPCWSTR szText)
 } // NOLINT(clang-analyzer-unix.Malloc): szBuf is freed in WndProc
 
 
+static void
+setSavedStatus(LPCWSTR szWhat, LPCWSTR szFileName)
+{
+    wchar_t szStatus[MAX_PATH + 64];
+    _snwprintf(szStatus, _countof(szStatus), L"%ls saved to %ls.", szWhat, szFileName);
+    szStatus[_countof(szStatus) - 1] = L'\0';
+    setStatus(szStatus, STATUS_NO_PROGRESS, FALSE);
+}
+
+
 static BOOL
 promptSaveFileName(HWND hwnd,
                    LPCWSTR lpstrFilter,
@@ -364,15 +374,17 @@ WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
                     CloseHandle(hFile);
                 }
 
-                if (!bSuccess)
-                    MessageBoxW(hwnd, L"Save file failed.", L"Error", MB_OK | MB_ICONEXCLAMATION);
+                if (bSuccess) {
+                    setSavedStatus(L"Log", szFileName);
+                } else {
+                    setStatus(L"Save log failed.", STATUS_NO_PROGRESS, TRUE);
+                }
             }
             break;
         }
         case CM_FILE_SAVE_MINIDUMP_AS: {
             if (!DebugIsHolding()) {
-                MessageBoxW(hwnd, L"No crashed process to dump.", L"Error",
-                            MB_OK | MB_ICONEXCLAMATION);
+                setStatus(L"No crashed process to dump.", STATUS_NO_PROGRESS, TRUE);
                 break;
             }
             wchar_t szFileName[MAX_PATH];
@@ -382,9 +394,10 @@ WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
                 HCURSOR hPrevCursor = SetCursor(LoadCursor(NULL, IDC_WAIT));
                 BOOL bSuccess = DebugWriteMinidump(szFileName);
                 SetCursor(hPrevCursor);
-                if (!bSuccess) {
-                    MessageBoxW(hwnd, L"Save minidump failed.", L"Error",
-                                MB_OK | MB_ICONEXCLAMATION);
+                if (bSuccess) {
+                    setSavedStatus(L"Minidump", szFileName);
+                } else {
+                    setStatus(L"Save minidump failed.", STATUS_NO_PROGRESS, TRUE);
                 }
             }
             break;
