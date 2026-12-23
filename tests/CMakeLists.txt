@@ -14,6 +14,7 @@ target_include_directories (test_common PRIVATE
 target_link_libraries (test_common
     common
     mgwhelp_implib
+    shell32
 )
 # The common library is instrumented for coverage, so must link its runtime
 if (ENABLE_COVERAGE)

@@ -463,6 +463,27 @@ main(int argc, char **argv)
             ok = SymUnloadModule64(hProcess, (DWORD64)(UINT_PTR)pBase);
             test_line(ok, "SymUnloadModule64()");
             test_line(isUnlocked(szCopy), "module file released by SymUnloadModule64");
+
+            // And all their handles, which DbgHelp may have opened for good
+            // on the first load.  At another base, so that a module which
+            // wasn't unloaded isn't merely reused.
+            PVOID pBase2 = VirtualAlloc(NULL, pNtHeaders->OptionalHeader.SizeOfImage,
+                                        MEM_RESERVE, PAGE_NOACCESS);
+            DWORD dwBefore = 0;
+            GetProcessHandleCount(hProcess, &dwBefore);
+            if (loadCopy(hProcess, szCopy, pBase2)) {
+                SymUnloadModule64(hProcess, (DWORD64)(UINT_PTR)pBase2);
+                DWORD dwAfter = 0;
+                GetProcessHandleCount(hProcess, &dwAfter);
+                if (dwBefore == 0 && insideWine()) {
+                    test_diagnostic("skipping handle count check, as Wine doesn't count handles");
+                } else {
+                    test_line(dwAfter == dwBefore,
+                              "no handles leaked by SymUnloadModule64 (%lu before, %lu after)",
+                              dwBefore, dwAfter);
+                }
+            }
+            VirtualFree(pBase2, 0, MEM_RELEASE);
         }
 
         // Or once cleaned up

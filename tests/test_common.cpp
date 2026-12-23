@@ -22,6 +22,10 @@
  * tests can't easily reach:
  *
  *   test_common.exe
+ *
+ * It runs itself as the debuggee, with:
+ *
+ *   test_common.exe --child
  */
 
 
@@ -31,8 +35,11 @@
 #include <wchar.h>
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include "debugger.h"
+#include "symbols.h"
+#include "apps/wine.h"
 
 
 /*
@@ -112,10 +119,98 @@ testGetFileNameFromMapping(void)
 }
 
 
+/*
+ * DebugMainLoop
+ */
+
+// Load and unload a DLL, for the debugger to see both, then exit.
+static int
+child(void)
+{
+    HMODULE hModule = LoadLibraryW(L"version.dll");
+    if (!hModule) {
+        return EXIT_FAILURE;
+    }
+    FreeLibrary(hModule);
+    return EXIT_SUCCESS;
+}
+
+
+static bool
+debugChild(void)
+{
+    wchar_t szSelf[MAX_PATH];
+    GetModuleFileNameW(NULL, szSelf, _countof(szSelf));
+    wchar_t szCommand[MAX_PATH + 16];
+    _snwprintf(szCommand, _countof(szCommand), L"\"%ls\" --child", szSelf);
+    szCommand[_countof(szCommand) - 1] = L'\0';
+
+    STARTUPINFOW si = {};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi = {};
+    bool ok = CreateProcessW(NULL, szCommand, NULL, NULL, FALSE, DEBUG_ONLY_THIS_PROCESS, NULL,
+                             NULL, &si, &pi) != FALSE;
+    test_line(ok, "CreateProcessW(\"%ls\")", szCommand);
+    if (!ok) {
+        test_diagnostic_last_error();
+        return false;
+    }
+
+    ok = DebugMainLoop() != FALSE;
+    test_line(ok, "DebugMainLoop()");
+
+    DWORD dwExitCode = STILL_ACTIVE;
+    GetExitCodeProcess(pi.hProcess, &dwExitCode);
+    test_line(dwExitCode == EXIT_SUCCESS, "child exit code %lu", dwExitCode);
+
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return ok;
+}
+
+
+// Check that debugging a process, which loads and unloads modules, leaves no
+// handles open, such as those of the modules' files.
+static void
+testDebugHandles(void)
+{
+    SetSymOptions(FALSE);
+
+    // Once first, as the first debug event creates the thread's debug object,
+    // which stays.
+    if (!debugChild()) {
+        return;
+    }
+
+    DWORD dwBefore = 0;
+    GetProcessHandleCount(GetCurrentProcess(), &dwBefore);
+    if (!debugChild()) {
+        return;
+    }
+    DWORD dwAfter = 0;
+    GetProcessHandleCount(GetCurrentProcess(), &dwAfter);
+
+    // Wine doesn't count handles
+    if (dwBefore == 0 && insideWine()) {
+        test_diagnostic("skipping handle count check, as Wine doesn't count handles");
+        return;
+    }
+    test_line(dwAfter == dwBefore, "no handles leaked by DebugMainLoop (%lu before, %lu after)",
+              dwBefore, dwAfter);
+}
+
+
 int
 main(void)
 {
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc == 2 && wcscmp(argv[1], L"--child") == 0) {
+        return child();
+    }
+
     testGetFileNameFromMapping();
+    testDebugHandles();
 
     test_exit();
 }
