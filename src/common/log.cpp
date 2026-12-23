@@ -254,6 +254,8 @@ static std::set<DWORD64> g_StackModules;
 void
 dumpStackModules(HANDLE hProcess)
 {
+    reportStatus(nullptr, -1, FALSE);
+
     if (g_StackModules.empty()) {
         return;
     }

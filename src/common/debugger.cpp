@@ -586,6 +586,7 @@ writeDump(DWORD dwProcessId,
     reportStatus(L"Writing minidump\u2026", -1, FALSE);
     WriteMinidump(filePath.c_str(), pProcessInfo->hProcess, dwProcessId, pExceptionParam,
                   debugOptions.verbosity >= 1);
+    reportStatus(nullptr, -1, FALSE);
 }
 
 
