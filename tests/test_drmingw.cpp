@@ -666,6 +666,8 @@ testWindow(DWORD dwDrMingwProcessId,
     ok = WaitForSingleObject(hChildProcess, 0) == WAIT_TIMEOUT;
     test_line(ok, "child held");
 
+    checkStatus(hWnd, L"Done.", "report");
+
     if (bUi) {
         testMenus(dwDrMingwProcessId, hDrMingwProcess, hWnd, hEdit, text);
     }
@@ -688,6 +690,7 @@ testWindow(DWORD dwDrMingwProcessId,
                 Sleep(100);
             }
             checkMinidump(szFileName, true);
+            checkStatus(hWnd, L"Minidump saved to ", "Save Minidump As");
         }
         DeleteFileW(szFileName);
     } else {
@@ -764,6 +767,7 @@ testMenus(DWORD dwDrMingwProcessId,
             ok = !saved.empty() && saved == selection;
             test_line(ok, "saved file \"%ls\" matches selection (%u characters)", szFileName,
                       (unsigned)saved.size());
+            checkStatus(hWnd, L"Log saved to ", "Save Log As");
         }
         DeleteFileW(szFileName);
     } else {
@@ -866,6 +870,10 @@ testAttachFailure(const wchar_t *szDrMingw)
     test_line(hWnd != NULL, "drmingw window");
     if (hWnd) {
         checkStatus(hWnd, L"Failed to attach to process 2147483644: ", "drmingw -p 2147483644");
+
+        // File > Save Minidump As, which is disabled, with nothing to dump
+        PostMessageW(hWnd, WM_COMMAND, MAKEWPARAM(CM_FILE_SAVE_MINIDUMP_AS, 0), 0);
+        checkStatus(hWnd, L"No crashed process to dump.", "Save Minidump As without a process");
 
         FindWindowData data = {pi.dwProcessId, L"#32770", NULL, NULL};
         EnumWindows(findWindowProc, reinterpret_cast<LPARAM>(&data));
