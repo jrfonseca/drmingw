@@ -329,7 +329,12 @@ struct StackFrameEx : STACKFRAME64
     DWORD InlineFrameContext;
 };
 
+static_assert(sizeof(StackFrameEx) == sizeof(STACKFRAME64) + 2 * sizeof(DWORD),
+              "StackFrameEx should match STACKFRAME_EX");
+
 #define INLINE_FRAME_CONTEXT_IGNORE 0xFFFFFFFF
+#define STACK_FRAME_TYPE_INLINE 0x02
+#define STACK_FRAME_TYPE_IGNORE 0xFF
 
 
 #if defined(_M_ARM64)
@@ -381,6 +386,10 @@ stackWalk(DWORD MachineType, HANDLE hProcess, HANDLE hThread, StackFrameEx *pSta
                            NULL, // TranslateAddress
                            getTargetAttributeValue, SYM_STKWALK_DEFAULT))
             return FALSE;
+        // INLINE_FRAME_CONTEXT's FrameType is its second lowest byte
+        BYTE FrameType = (BYTE)(pStackFrame->InlineFrameContext >> 8);
+        assert(FrameType == STACK_FRAME_TYPE_IGNORE || (FrameType & STACK_FRAME_TYPE_INLINE) == 0);
+        (void)FrameType;
     } else
 #endif
     if (!StackWalk64(MachineType, hProcess, hThread, pStackFrame, pContext,
@@ -389,6 +398,11 @@ stackWalk(DWORD MachineType, HANDLE hProcess, HANDLE hThread, StackFrameEx *pSta
                      NULL // TranslateAddress
                      ))
         return FALSE;
+
+    assert(pStackFrame->StackFrameSize == sizeof *pStackFrame);
+    assert(pStackFrame->AddrPC.Mode == AddrModeFlat);
+    assert(pStackFrame->AddrStack.Mode == AddrModeFlat);
+    assert(pStackFrame->AddrFrame.Mode == AddrModeFlat);
 
 #if defined(_M_ARM64)
     // No pointer authentication signature, above the 47-bit user-mode address
