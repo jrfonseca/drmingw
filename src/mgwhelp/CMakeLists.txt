@@ -22,6 +22,7 @@ target_sources (mgwhelp PRIVATE
     dwarf_find.cpp
     dwarf_pe.cpp
     dwarf_unwind.cpp
+    scan_unwind.cpp
     mgwhelp.cpp
     version.rc
 )

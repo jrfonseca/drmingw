@@ -40,6 +40,7 @@
 #include "dwarf_pe.h"
 #include "dwarf_find.h"
 #include "dwarf_unwind.h"
+#include "scan_unwind.h"
 #include "wine.h"
 
 #include "demangle.h"
@@ -102,6 +103,9 @@ struct mgwhelp_module {
 
     // Loaded at a base where the process' memory doesn't hold the module
     bool Unmapped;
+
+    // Whether DbgHelp loaded a PDB for the module: -1 until asked
+    int has_pdb = -1;
 
     dwarf_module dwarf;
 };
@@ -844,9 +848,12 @@ MgwUnDecorateSymbolName(PCSTR DecoratedName,
  *
  * On x86 and x86_64, mgwhelp walks the stack itself, so that it can unwind
  * frames with DWARF call frame information, which Microsoft's DbgHelp
- * ignores.  Frames without it are unwound by DbgHelp, whose own walk carries
- * on through consecutive such frames, so that the state it keeps from one to
- * the next (e.g., FPO's) isn't lost.
+ * ignores.  Frames that DbgHelp has unwind information for, from a PDB, or on
+ * x86_64 from .pdata, are unwound by DbgHelp, whose own walk carries on
+ * through consecutive such frames, so that the state it keeps from one to the
+ * next (e.g., FPO's) isn't lost.  Frames without any unwind information are
+ * unwound through the frame pointer, or by scanning the stack for a return
+ * address (scan_unwind.cpp).
  *
  * Each call returns one frame, and unwinds into its caller ahead of time, as
  * DbgHelp does, for AddrReturn and Params.
@@ -872,6 +879,8 @@ struct mgwhelp_walk {
     unsigned index;
     dwarf_unwind_regs regs;
     bool debug;
+
+    DWORD64 stack_base;
 
     bool has_caller;
     dwarf_unwind_regs caller;
@@ -1031,6 +1040,275 @@ walk_lookup(struct mgwhelp_process *process, LPSTACKFRAME64 StackFrame)
 }
 
 
+static PIMAGE_NT_HEADERS
+pe_nt_headers(struct mgwhelp_module *module)
+{
+    PIMAGE_DOS_HEADER pDosHeader = (PIMAGE_DOS_HEADER)module->lpFileBase;
+    return (PIMAGE_NT_HEADERS)(module->lpFileBase + pDosHeader->e_lfanew);
+}
+
+
+static PIMAGE_DATA_DIRECTORY
+pe_data_directory(PIMAGE_NT_HEADERS pNtHeaders, unsigned index)
+{
+    if (pNtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+        PIMAGE_OPTIONAL_HEADER64 pOptionalHeader =
+            (PIMAGE_OPTIONAL_HEADER64)&pNtHeaders->OptionalHeader;
+        if (index < pOptionalHeader->NumberOfRvaAndSizes) {
+            return &pOptionalHeader->DataDirectory[index];
+        }
+    } else {
+        PIMAGE_OPTIONAL_HEADER32 pOptionalHeader =
+            (PIMAGE_OPTIONAL_HEADER32)&pNtHeaders->OptionalHeader;
+        if (index < pOptionalHeader->NumberOfRvaAndSizes) {
+            return &pOptionalHeader->DataDirectory[index];
+        }
+    }
+    return NULL;
+}
+
+
+// Whether the module's debug directory names a PDB, unlike LLD's build ids,
+// which have an empty name
+static bool
+pe_has_codeview(struct mgwhelp_module *module)
+{
+    PIMAGE_NT_HEADERS pNtHeaders = pe_nt_headers(module);
+    PIMAGE_DATA_DIRECTORY pDirectory = pe_data_directory(pNtHeaders, IMAGE_DIRECTORY_ENTRY_DEBUG);
+    if (!pDirectory || !pDirectory->VirtualAddress) {
+        return false;
+    }
+    PIMAGE_DEBUG_DIRECTORY pDebug = (PIMAGE_DEBUG_DIRECTORY)pe_rva_to_ptr(
+        module, pNtHeaders, pDirectory->VirtualAddress, pDirectory->Size);
+    if (!pDebug) {
+        return false;
+    }
+    for (DWORD i = 0; i < pDirectory->Size / sizeof *pDebug; ++i) {
+        DWORD Offset = pDebug[i].PointerToRawData;
+        DWORD Size = pDebug[i].SizeOfData;
+        if (pDebug[i].Type != IMAGE_DEBUG_TYPE_CODEVIEW || Offset > module->nFileSize ||
+            Size > module->nFileSize - Offset) {
+            continue;
+        }
+        const BYTE *pData = module->lpFileBase + Offset;
+        // RSDS: GUID and age; NB10: offset, signature and age
+        DWORD NameOffset = 0;
+        if (Size >= 4 && memcmp(pData, "RSDS", 4) == 0) {
+            NameOffset = 4 + 16 + 4;
+        } else if (Size >= 4 && memcmp(pData, "NB10", 4) == 0) {
+            NameOffset = 4 + 4 + 4 + 4;
+        }
+        if (NameOffset && NameOffset < Size && pData[NameOffset] != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+// Whether the module's exception directory has an entry for the address, at
+// the module's preferred base
+static bool
+pe_has_runtime_function(struct mgwhelp_module *module, DWORD64 vma)
+{
+    PIMAGE_NT_HEADERS pNtHeaders = pe_nt_headers(module);
+    if (pNtHeaders->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64) {
+        return false;
+    }
+    PIMAGE_DATA_DIRECTORY pDirectory =
+        pe_data_directory(pNtHeaders, IMAGE_DIRECTORY_ENTRY_EXCEPTION);
+    if (!pDirectory || !pDirectory->VirtualAddress) {
+        return false;
+    }
+    struct runtime_function {
+        DWORD BeginAddress;
+        DWORD EndAddress;
+        DWORD UnwindData;
+    };
+    const runtime_function *functions = (const runtime_function *)pe_rva_to_ptr(
+        module, pNtHeaders, pDirectory->VirtualAddress, pDirectory->Size);
+    if (!functions) {
+        return false;
+    }
+    DWORD64 rva = vma - module->image_base_vma;
+    size_t lo = 0;
+    size_t hi = pDirectory->Size / sizeof *functions;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (rva < functions[mid].BeginAddress) {
+            hi = mid;
+        } else if (rva >= functions[mid].EndAddress) {
+            lo = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+static bool
+module_has_pdb(HANDLE hProcess, struct mgwhelp_module *module, DWORD64 Address, bool debug)
+{
+    if (module->has_pdb < 0) {
+        bool has_pdb = false;
+        if (pe_has_codeview(module)) {
+            IMAGEHLP_MODULEW64 ModuleInfo;
+            ZeroMemory(&ModuleInfo, sizeof ModuleInfo);
+            ModuleInfo.SizeOfStruct = sizeof ModuleInfo;
+            BOOL bRet = SymGetModuleInfoW64(hProcess, module->Base, &ModuleInfo);
+            if (bRet && ModuleInfo.SymType == SymDeferred) {
+                // Looking up a symbol loads the module's
+                BYTE buffer[sizeof(SYMBOL_INFOW) + 256 * sizeof(WCHAR)] = {};
+                PSYMBOL_INFOW Symbol = (PSYMBOL_INFOW)buffer;
+                Symbol->SizeOfStruct = sizeof *Symbol;
+                Symbol->MaxNameLen = 256;
+                DWORD64 Displacement = 0;
+                SymFromAddrW(hProcess, Address, &Displacement, Symbol);
+                bRet = SymGetModuleInfoW64(hProcess, module->Base, &ModuleInfo);
+            }
+            // Wine's DbgHelp has SymDia for modules with DWARF too
+            has_pdb = bRet && (ModuleInfo.SymType == SymPdb || ModuleInfo.SymType == SymDia) &&
+                      ModuleInfo.LoadedPdbName[0] != L'\0';
+        }
+        module->has_pdb = has_pdb;
+    }
+    if (debug) {
+        OutputDebug("MGWHELP: %ls - %s\n", module->LoadedImageName,
+                    module->has_pdb ? "PDB loaded" : "no PDB");
+    }
+    return module->has_pdb;
+}
+
+
+// Whether DbgHelp has unwind information for the address
+static bool
+dbghelp_can_unwind(HANDLE hProcess, struct mgwhelp_module *module, DWORD64 Address,
+                   DWORD64 Offset, bool debug)
+{
+    return module_has_pdb(hProcess, module, Address, debug) || pe_has_runtime_function(module, Offset);
+}
+
+
+// Where the thread's stack ends, or 0 if unknown
+static DWORD64
+walk_stack_base(HANDLE hProcess, HANDLE hThread, dwarf_unwind_machine machine,
+                PREAD_PROCESS_MEMORY_ROUTINE64 ReadMemoryRoutine)
+{
+    struct thread_basic_information {
+        LONG ExitStatus;
+        PVOID TebBaseAddress;
+        PVOID ClientId[2];
+        ULONG_PTR AffinityMask;
+        LONG Priority;
+        LONG BasePriority;
+    };
+    typedef LONG(WINAPI * PFNNTQUERYINFORMATIONTHREAD)(HANDLE, int, PVOID, ULONG, PULONG);
+    static PFNNTQUERYINFORMATIONTHREAD pfnNtQueryInformationThread =
+        (PFNNTQUERYINFORMATIONTHREAD)GetProcAddress(GetModuleHandleW(L"ntdll"),
+                                                     "NtQueryInformationThread");
+    if (!hThread || !pfnNtQueryInformationThread) {
+        return 0;
+    }
+    thread_basic_information Information = {};
+    if (pfnNtQueryInformationThread(hThread, 0 /* ThreadBasicInformation */, &Information,
+                                    sizeof Information, NULL) < 0) {
+        return 0;
+    }
+    DWORD64 Teb = (DWORD64)(UINT_PTR)Information.TebBaseAddress;
+    if (!Teb) {
+        return 0;
+    }
+
+    walk_memory memory = {hProcess, ReadMemoryRoutine};
+    if (machine == DWARF_UNWIND_I386) {
+#ifdef _WIN64
+        // The 32-bit TEB of a WOW64 thread follows its 64-bit one
+        Teb += 0x2000;
+#endif
+        DWORD StackBase = 0;
+        walk_read_memory(&memory, Teb + offsetof(NT_TIB32, StackBase), &StackBase,
+                         sizeof StackBase);
+        return StackBase;
+    }
+    DWORD64 StackBase = 0;
+    walk_read_memory(&memory, Teb + offsetof(NT_TIB64, StackBase), &StackBase, sizeof StackBase);
+    return StackBase;
+}
+
+
+struct walk_scan {
+    HANDLE hProcess;
+    struct region {
+        DWORD64 start;
+        DWORD64 end;
+        bool code;
+        DWORD64 base;
+        DWORD64 size;
+    } regions[8];
+    unsigned next_region;
+};
+
+
+static bool
+walk_scan_code(void *ctx, DWORD64 address, scan_unwind_code *code)
+{
+    walk_scan *scan = (walk_scan *)ctx;
+    for (auto &region : scan->regions) {
+        if (address >= region.start && address < region.end) {
+            code->module_base = region.base;
+            code->module_size = region.size;
+            return region.code;
+        }
+    }
+
+    MEMORY_BASIC_INFORMATION Buffer;
+    if (address != (UINT_PTR)address ||
+        VirtualQueryEx(scan->hProcess, (LPCVOID)(UINT_PTR)address, &Buffer, sizeof Buffer) !=
+            sizeof Buffer) {
+        return false;
+    }
+    walk_scan::region &region = scan->regions[scan->next_region++ % _countof(scan->regions)];
+    region.start = (DWORD64)(UINT_PTR)Buffer.BaseAddress;
+    region.end = region.start + Buffer.RegionSize;
+    region.code = Buffer.State == MEM_COMMIT && Buffer.Type == MEM_IMAGE &&
+                  !(Buffer.Protect & PAGE_GUARD) &&
+                  (Buffer.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                                     PAGE_EXECUTE_WRITECOPY));
+    region.base = (DWORD64)(UINT_PTR)Buffer.AllocationBase;
+    region.size = region.end - region.base;
+    if (region.code) {
+        struct mgwhelp_module *module =
+            mgwhelp_module_lookup(scan->hProcess, 0, NULL, region.base);
+        if (module && module->SizeOfImage) {
+            region.size = module->SizeOfImage;
+        }
+    }
+    code->module_base = region.base;
+    code->module_size = region.size;
+    return region.code;
+}
+
+
+static bool
+walk_scan_function(void *ctx, DWORD64 address, scan_unwind_function *function)
+{
+    walk_scan *scan = (walk_scan *)ctx;
+    BYTE buffer[sizeof(SYMBOL_INFOW) + 512 * sizeof(WCHAR)] = {};
+    PSYMBOL_INFOW Symbol = (PSYMBOL_INFOW)buffer;
+    Symbol->SizeOfStruct = sizeof *Symbol;
+    Symbol->MaxNameLen = 512;
+    DWORD64 Displacement = 0;
+    if (!MgwSymFromAddrW(scan->hProcess, address, &Displacement, Symbol) ||
+        Displacement > address) {
+        return false;
+    }
+    function->start = address - Displacement;
+    function->split = wcsstr(Symbol->Name, L".cold") != nullptr;
+    return true;
+}
+
+
 // Unwinds with DbgHelp, carrying on with its walk if it unwound the frame
 // before too
 static bool
@@ -1155,9 +1433,9 @@ walk_unwind(struct mgwhelp_walk *walk,
             OutputDebug("MGWHELP: unwind: 0x%I64x in no module\n", Address);
         }
     }
+    walk_memory memory = {hProcess, ReadMemoryRoutine, walk->debug};
+    dwarf_unwind_target target = {walk->machine, walk_read_memory, &memory, walk->debug};
     if (module) {
-        walk_memory memory = {hProcess, ReadMemoryRoutine, walk->debug};
-        dwarf_unwind_target target = {walk->machine, walk_read_memory, &memory, walk->debug};
         switch (dwarf_unwind_step(&module->dwarf, &target, Offset, &walk->regs, &walk->caller)) {
         case DWARF_UNWIND_OK:
             walk->dbghelp_live = false;
@@ -1169,6 +1447,26 @@ walk_unwind(struct mgwhelp_walk *walk,
             if (walk->debug) {
                 OutputDebug("MGWHELP: unwind: cfi: end\n");
             }
+            return false;
+        case DWARF_UNWIND_NO_FDE:
+        case DWARF_UNWIND_FAILED:
+            break;
+        }
+    }
+
+    // Modules DbgHelp chose a base for aren't in the process' memory
+    if (!module || (!module->Unmapped && !dbghelp_can_unwind(hProcess, module, Address, Offset, walk->debug))) {
+        walk->dbghelp_live = false;
+        walk_scan scan = {hProcess};
+        scan_unwind_env env = {&target, &scan, walk_scan_code, walk_scan_function,
+                               walk->stack_base};
+        switch (scan_unwind_step(&env, Address, &walk->regs, &walk->caller)) {
+        case DWARF_UNWIND_OK:
+            if (walk->debug) {
+                dwarf_unwind_log_regs(walk->machine, "scan: caller", &walk->caller);
+            }
+            return walk->caller.r[dwarf_unwind_pc(walk->machine)] != 0;
+        case DWARF_UNWIND_END:
             return false;
         case DWARF_UNWIND_NO_FDE:
         case DWARF_UNWIND_FAILED:
@@ -1229,6 +1527,10 @@ walk_stack(struct mgwhelp_process *process,
                         machine == DWARF_UNWIND_I386 ? "i386" : "amd64");
         }
         context_to_regs(machine, ContextRecord, &walk->regs);
+        walk->stack_base = walk_stack_base(hProcess, hThread, machine, ReadMemoryRoutine);
+        if (debug) {
+            OutputDebug("MGWHELP: unwind: stack base 0x%I64x\n", walk->stack_base);
+        }
         walk->next = process->walks;
         process->walks = walk;
         StackFrame->Reserved[0] = MGWHELP_WALK_MAGIC;

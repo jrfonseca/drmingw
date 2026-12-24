@@ -242,8 +242,8 @@ BEGIN(cfi_deref)
     ret
     .cfi_endproc
 
-// CFA: DW_OP_call_frame_cfa, which mgwhelp doesn't evaluate, so DbgHelp
-// unwinds it, through ebp
+// CFA: DW_OP_call_frame_cfa, which mgwhelp doesn't evaluate, so it's
+// unwound through ebp
 BEGIN(cfi_unsupported)
     .cfi_startproc
     pushl %ebp
@@ -258,7 +258,7 @@ BEGIN(cfi_unsupported)
     ret
     .cfi_endproc
 
-// CFA: esp + 0, below the return address, so DbgHelp unwinds it
+// CFA: esp + 0, below the return address, so it's unwound through ebp
 BEGIN(cfi_no_grow)
     .cfi_startproc
     pushl %ebp
@@ -285,7 +285,7 @@ BEGIN(cfi_end)
     ret
     .cfi_endproc
 
-// Rules that mgwhelp can't use, so DbgHelp unwinds them, through ebp
+// Rules that mgwhelp can't use, so they're unwound through ebp
 #define FALLBACK(x, ...) \
     BEGIN(x) .cfi_startproc; pushl %ebp; .cfi_adjust_cfa_offset 4; .cfi_offset %ebp, -8; \
     movl %esp, %ebp; __VA_ARGS__; call SYM(unwind_callback); popl %ebp; \
@@ -304,7 +304,7 @@ FALLBACK(cfi_ra_unknown, .cfi_register 8, 0)
 // Return address: same_value
 FALLBACK(cfi_ra_same, .cfi_same_value 8)
 
-// No call frame information, so DbgHelp unwinds it, through ebp
+// No call frame information, so it's unwound through ebp
 BEGIN(nocfi)
     pushl %ebp
     movl %esp, %ebp
@@ -315,7 +315,7 @@ BEGIN(nocfi)
     popl %ebp
     ret
 
-// ebx: offset(-8), in the caller of a function that DbgHelp unwinds, which
+// ebx: offset(-8), in the caller of a function unwound through ebp, which
 // can't tell ebx
 BEGIN(cfi_mixed)
     .cfi_startproc
@@ -337,8 +337,8 @@ BEGIN(nocfi_inner)
     popl %ebp
     ret
 
-// CFA: esi + 12, in the caller of a function that DbgHelp unwinds, which
-// can't tell esi, so DbgHelp unwinds it too, through ebp
+// CFA: esi + 12, in the caller of a function unwound through ebp, which
+// can't tell esi, so it's unwound through ebp too
 BEGIN(cfi_esi_cfa)
     .cfi_startproc
     pushl %ebp

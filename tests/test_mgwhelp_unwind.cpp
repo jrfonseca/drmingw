@@ -89,6 +89,16 @@ DECLARE_CASE(cfi_esi_cfa)
 
 void nofp_outer(int n);
 
+void scan_nofp(void);
+void scan_stale_caller(void);
+void fpo_outer(void);
+void thunk_caller(void);
+void fp_hotpatch(void);
+void scan_limit(void);
+#ifdef _WIN64
+void pdata_stale(void);
+#endif
+
 __declspec(dllimport) void unwind_dll_call(unwind_fn callback, int depth);
 
 }
@@ -362,6 +372,107 @@ testEnd(bool bDebugFrame)
 }
 
 
+// Functions without unwind information, called from unwind_driver_eh
+static void
+testScan(const char *szTest, unwind_fn fn, std::initializer_list<const char *> names,
+         unsigned checks = 0)
+{
+    run_asm(unwind_driver_eh, fn);
+    std::vector<const char *> all(names);
+    all.push_back("unwind_driver_eh");
+    all.push_back("run_asm");
+    bool ok = g_frames.size() >= all.size();
+    for (size_t i = 0; ok && i < all.size(); ++i) {
+        ok = g_frames[i].name == all[i];
+    }
+    test_line(ok, "%s: frames", szTest);
+    if (!ok) {
+        dumpFrames();
+    }
+    if (checks) {
+        checkRegisters(szTest, names.size(), checks);
+    }
+}
+
+
+// A frame bigger than a scan reads, which ends the walk rather than take a
+// word past it
+static void
+run_scan_limit(void)
+{
+    run_asm(unwind_driver_eh, scan_limit);
+    bool ok = g_frames.size() == 1 && g_frames[0].name == "scan_limit";
+    test_line(ok, "scan_limit: frames");
+    if (!ok) {
+        dumpFrames();
+    }
+}
+
+
+// A scan that finds no return address before the stack becomes unreadable,
+// without a thread to tell where its stack ends
+static void
+run_scan_end(void)
+{
+    const SIZE_T size = 4096;
+    void *pStack = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CONTEXT Context;
+    captureContext(&Context);
+#ifdef _WIN64
+    Context.Rip = (DWORD64)(UINT_PTR)scan_nofp;
+    Context.Rsp = (DWORD64)(UINT_PTR)pStack;
+#else
+    Context.Eip = (DWORD)(UINT_PTR)scan_nofp;
+    Context.Esp = (DWORD)(UINT_PTR)pStack;
+#endif
+    STACKFRAME64 StackFrame;
+    initFrame(&StackFrame, &Context);
+    unsigned frames = 0;
+    while (frames < 8 && StackWalk64(g_MachineType, g_hProcess, NULL, &StackFrame, &Context, NULL,
+                                     SymFunctionTableAccess64, SymGetModuleBase64, NULL)) {
+        ++frames;
+    }
+    test_line(frames == 1, "scan_end: frames");
+    if (frames != 1) {
+        test_diagnostic("%u frames", frames);
+    }
+    VirtualFree(pStack, 0, MEM_RELEASE);
+}
+
+
+static LONG CALLBACK
+nullCallHandler(PEXCEPTION_POINTERS pExceptionInfo)
+{
+    PCONTEXT pContext = pExceptionInfo->ContextRecord;
+#ifdef _WIN64
+    DWORD64 &Pc = pContext->Rip;
+    DWORD64 &Sp = pContext->Rsp;
+#else
+    DWORD &Pc = pContext->Eip;
+    DWORD &Sp = pContext->Esp;
+#endif
+    if (pExceptionInfo->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || Pc != 0) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    walk(pContext);
+
+    // Return from the call
+    Pc = *(UINT_PTR *)(UINT_PTR)Sp;
+    Sp += sizeof(UINT_PTR);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+
+static void (*volatile g_nullFunction)(void) = nullptr;
+
+extern "C" __attribute__((noinline)) void
+run_null_call(void)
+{
+    g_nullFunction();
+    __asm__ __volatile__("" ::: "memory");
+}
+
+
 extern "C" __attribute__((noinline)) void
 run_nofp(void)
 {
@@ -495,14 +606,15 @@ main(int argc, char **argv)
         {"cfi_mixed", cfi_mixed_eh, cfi_mixed_df, {"nocfi_inner", "cfi_mixed"},
          CHECK_CALLEE_SAVED},
 #else
-        // DbgHelp restores only eip, esp and ebp
-        {"cfi_unsupported", cfi_unsupported_eh, cfi_unsupported_df, {"cfi_unsupported"}, 0, true},
-        {"cfi_no_grow", cfi_no_grow_eh, cfi_no_grow_df, {"cfi_no_grow"}, 0, true},
+        // Without a PDB, mgwhelp unwinds these through ebp, which restores only
+        // eip, esp and ebp
+        {"cfi_unsupported", cfi_unsupported_eh, cfi_unsupported_df, {"cfi_unsupported"}, 0},
+        {"cfi_no_grow", cfi_no_grow_eh, cfi_no_grow_df, {"cfi_no_grow"}, 0},
         {"nocfi", nocfi_eh, nocfi_df, {"nocfi"}, 0},
-#define FALLBACK_CASE(name) {#name, name##_eh, name##_df, {#name}, 0, true},
+#define FALLBACK_CASE(name) {#name, name##_eh, name##_df, {#name}, 0},
         // ebx is known again, once cfi_mixed's rules restore it
         {"cfi_mixed", cfi_mixed_eh, cfi_mixed_df, {"nocfi_inner", "cfi_mixed"}, CHECK_BX},
-        {"cfi_esi_cfa", cfi_esi_cfa_eh, cfi_esi_cfa_df, {"nocfi_esi", "cfi_esi_cfa"}, 0, true},
+        {"cfi_esi_cfa", cfi_esi_cfa_eh, cfi_esi_cfa_df, {"nocfi_esi", "cfi_esi_cfa"}, 0},
 #endif
         FALLBACK_CASE(cfi_underflow)
         FALLBACK_CASE(cfi_binary_underflow)
@@ -530,6 +642,31 @@ main(int argc, char **argv)
     checkFrames("qsort", {"unwind_compare", "...", "run_qsort", "main"});
 
     run_lifetime();
+
+    testScan("scan_nofp", scan_nofp, {"scan_nofp"});
+    testScan("scan_stale", scan_stale_caller, {"scan_stale", "scan_stale_caller"});
+    testScan("fpo", fpo_outer, {"fpo_inner", "fpo_outer"});
+    testScan("thunk", thunk_caller, {"thunked", "thunk_caller"});
+    testScan("fp_hotpatch", fp_hotpatch, {"fp_hotpatch"});
+    run_scan_limit();
+    run_scan_end();
+#ifdef _WIN64
+    // DbgHelp restores rbp from .pdata
+    testScan("pdata_stale", pdata_stale, {"pdata_stale"}, CHECK_BP);
+#endif
+
+    {
+        PVOID pHandler = AddVectoredExceptionHandler(1, nullCallHandler);
+        g_frames.clear();
+        run_null_call();
+        RemoveVectoredExceptionHandler(pHandler);
+        bool ok = g_frames.size() >= 3 && g_frames[0].pc == 0 &&
+                  g_frames[1].name == "run_null_call" && g_frames[2].name == "main";
+        test_line(ok, "null_call: frames");
+        if (!ok) {
+            dumpFrames();
+        }
+    }
 
 #ifndef _WIN64
     // Left to DbgHelp: without a context, which only x86 allows

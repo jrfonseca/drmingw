@@ -66,7 +66,8 @@ add_test (
 # test_mgwhelp_unwind
 #
 # Stack walks through frames with each kind of call frame information rule,
-# and through frames that DbgHelp unwinds, on x86 and x86_64.
+# through frames that DbgHelp unwinds, and through frames without unwind
+# information, on x86 and x86_64.
 #
 
 if (NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64.*|AARCH64.*|arm64.*|ARM64.*)")
@@ -86,6 +87,7 @@ if (NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64.*|AARCH64.*|arm64.*|ARM64.*)")
         test_mgwhelp_unwind_nofp.c
         test_mgwhelp_unwind_asm.S
         test_mgwhelp_unwind_df.S
+        test_mgwhelp_unwind_scan.S
     )
     set_source_files_properties (test_mgwhelp_unwind_nofp.c PROPERTIES
         COMPILE_OPTIONS "-O2;-fomit-frame-pointer;-fno-optimize-sibling-calls")
