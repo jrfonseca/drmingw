@@ -465,7 +465,7 @@ if (APPS_PDB)
 
     add_test_executable (unwind_mixed unwind_mixed.c)
     unwind_mixed_dwarf (unwind_mixed)
-    foreach (_dll IN ITEMS dwarf_a dwarf_b pdb_a pdb_b)
+    foreach (_dll IN ITEMS dwarf_a dwarf_b pdb_a pdb_b nopdb)
         add_library (unwind_mixed_${_dll} SHARED unwind_mixed_dll.c)
         set_target_properties (unwind_mixed_${_dll} PROPERTIES PREFIX "")
         add_dependencies (unwind_mixed unwind_mixed_${_dll})
@@ -475,6 +475,12 @@ if (APPS_PDB)
     unwind_mixed_dwarf (unwind_mixed_dwarf_b)
     target_compile_options (unwind_mixed_pdb_a PRIVATE ${UNWIND_MIXED_FLAGS})
     target_compile_options (unwind_mixed_pdb_b PRIVATE ${UNWIND_MIXED_FLAGS})
+    # Its debug directory names a PDB, which isn't there
+    target_compile_options (unwind_mixed_nopdb PRIVATE ${UNWIND_MIXED_FLAGS})
+    add_custom_command (TARGET unwind_mixed_nopdb POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -f $<TARGET_FILE_DIR:unwind_mixed_nopdb>/unwind_mixed_nopdb.pdb
+        VERBATIM
+    )
 endif ()
 
 

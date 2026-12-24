@@ -27,8 +27,8 @@
  * Stack walks through modules with DWARF and modules with PDBs (see
  * add_unwind_mixed in CMakeLists.txt), without frame pointers, in the order
  * that each case's name gives, from the outermost: a and b for the DLLs with
- * DWARF, A and B for those with PDBs, and x for this executable, with a ! for a
- * noreturn call to the next.
+ * DWARF, A and B for those with PDBs, N for one whose PDB is missing, and x for
+ * this executable, with a ! for a noreturn call to the next.
  */
 
 #include <stdio.h>
@@ -50,6 +50,7 @@ static const struct {
     {'b', "unwind_mixed_dwarf_b.dll"},
     {'A', "unwind_mixed_pdb_a.dll"},
     {'B', "unwind_mixed_pdb_b.dll"},
+    {'N', "unwind_mixed_nopdb.dll"},
 };
 
 
@@ -221,4 +222,38 @@ main(int argc, char **argv)
 // CHECK_FRAME: unwind_mixed_dwarf_a.dll!mixed_inner
 // CHECK_FRAME: unwind_mixed_dwarf_a.dll!mixed_step
 // CHECK_FRAME: unwind_mixed_dwarf_a.dll!mixed_dll_step
+// CHECK_FRAME: main
+
+// A DLL whose PDB is missing, which mgwhelp unwinds itself, between DWARF and
+// PDB frames
+// CASE: aNAx
+// CHECK_FRAME: mixed_crash
+// CHECK_FRAME: mixed_inner
+// CHECK_FRAME: mixed_step
+// CHECK_FRAME: unwind_mixed_pdb_a.dll!mixed_inner
+// CHECK_FRAME: unwind_mixed_pdb_a.dll!mixed_step
+// CHECK_FRAME: unwind_mixed_pdb_a.dll!mixed_dll_step
+// CHECK_FRAME: unwind_mixed_nopdb.dll!mixed_inner
+// CHECK_FRAME: unwind_mixed_nopdb.dll!mixed_step
+// CHECK_FRAME: unwind_mixed_nopdb.dll!mixed_dll_step
+// CHECK_FRAME: unwind_mixed_dwarf_a.dll!mixed_inner
+// CHECK_FRAME: unwind_mixed_dwarf_a.dll!mixed_step
+// CHECK_FRAME: unwind_mixed_dwarf_a.dll!mixed_dll_step
+// CHECK_FRAME: main
+
+// The same, within that DLL, and from one PDB frame to another through it
+// CASE: ANNB
+// CHECK_FRAME: unwind_mixed_pdb_b.dll!mixed_crash
+// CHECK_FRAME: unwind_mixed_pdb_b.dll!mixed_inner
+// CHECK_FRAME: unwind_mixed_pdb_b.dll!mixed_step
+// CHECK_FRAME: unwind_mixed_pdb_b.dll!mixed_dll_step
+// CHECK_FRAME: unwind_mixed_nopdb.dll!mixed_inner
+// CHECK_FRAME: unwind_mixed_nopdb.dll!mixed_step
+// CHECK_FRAME: unwind_mixed_nopdb.dll!mixed_dll_step
+// CHECK_FRAME: unwind_mixed_nopdb.dll!mixed_inner
+// CHECK_FRAME: unwind_mixed_nopdb.dll!mixed_step
+// CHECK_FRAME: unwind_mixed_nopdb.dll!mixed_dll_step
+// CHECK_FRAME: unwind_mixed_pdb_a.dll!mixed_inner
+// CHECK_FRAME: unwind_mixed_pdb_a.dll!mixed_step
+// CHECK_FRAME: unwind_mixed_pdb_a.dll!mixed_dll_step
 // CHECK_FRAME: main
