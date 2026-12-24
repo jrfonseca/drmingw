@@ -371,6 +371,10 @@ stackWalk(DWORD MachineType, HANDLE hProcess, HANDLE hThread, StackFrameEx *pSta
     static const PFN_STACKWALK2 pfnStackWalk2 =
         (PFN_STACKWALK2)GetProcAddress(GetModuleHandleW(L"dbghelp"), "StackWalk2");
     if (pfnStackWalk2) {
+        // StackWalk2 overwrites this on every call, so set it each time, or
+        // it reports inline frames, which StackWalk64 doesn't, with the same
+        // PC and SP as their callers.
+        pStackFrame->InlineFrameContext = INLINE_FRAME_CONTEXT_IGNORE;
         if (!pfnStackWalk2(MachineType, hProcess, hThread, pStackFrame, pContext,
                            NULL, // ReadMemoryRoutine
                            SymFunctionTableAccess64, SymGetModuleBase64,
@@ -407,7 +411,6 @@ dumpStack(HANDLE hProcess, HANDLE hThread, const CONTEXT *pContext)
     StackFrameEx StackFrame;
     ZeroMemory(&StackFrame, sizeof StackFrame);
     StackFrame.StackFrameSize = sizeof StackFrame;
-    StackFrame.InlineFrameContext = INLINE_FRAME_CONTEXT_IGNORE;
 
 #if defined(_M_ARM64)
 
