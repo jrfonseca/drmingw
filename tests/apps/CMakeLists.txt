@@ -1,6 +1,9 @@
 cmake_minimum_required (VERSION 3.16)
 
 cmake_policy (SET CMP0091 NEW)  # Enable CMAKE_MSVC_RUNTIME_LIBRARY
+if (POLICY CMP0184)
+	cmake_policy (SET CMP0184 NEW)  # Enable MSVC_RUNTIME_CHECKS
+endif ()
 if (POLICY CMP0207)
 	cmake_policy (SET CMP0207 NEW)  # file(GET_RUNTIME_DEPENDENCIES) normalizes paths
 endif ()
@@ -223,6 +226,7 @@ add_test_executable (false false.c)
 add_test_executable (fast_fail fast_fail.c)
 add_test_executable (first_chance first_chance.c)
 add_test_executable (infinite_loop infinite_loop.c)
+add_test_executable (inline_caller inline_caller.c)
 add_test_executable (inline_ranges inline_ranges.c)
 add_test_executable (int3 int3.c)
 add_test_executable (int_divide_by_zero int_divide_by_zero.c)
@@ -277,6 +281,14 @@ if (MINGW)
 endif ()
 if (MSVC)
     target_compile_options (stack_buffer_overflow PRIVATE /GS)
+endif ()
+
+# MSVC describes inlined calls in PDBs only when optimizing, which runtime
+# checks don't allow, and only MSVC_RUNTIME_CHECKS turns them off for one
+# target
+if (MSVC AND POLICY CMP0184)
+    set_target_properties (inline_caller PROPERTIES MSVC_RUNTIME_CHECKS "")
+    target_compile_options (inline_caller PRIVATE /O2)
 endif ()
 
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
