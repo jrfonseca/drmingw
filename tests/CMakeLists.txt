@@ -587,6 +587,18 @@ add_test (
         ${DYNAMIC_LINKAGE_FILES}
 )
 
+# mgwhelp leaves to DbgHelp the frames that .pdata covers, so every x86_64
+# function that calls must have it
+if (CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64.*|AARCH64.*|arm64.*|ARM64.*)")
+    add_test (
+        NAME test_pdata
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/check_pdata.py
+            --objdump=${CMAKE_OBJDUMP}
+            ${DYNAMIC_LINKAGE_FILES}
+    )
+endif ()
+
 include (apps.cmake)
 
 

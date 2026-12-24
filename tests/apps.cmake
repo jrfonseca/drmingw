@@ -163,6 +163,30 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
     endif ()
 
     message (STATUS "Test apps: ${TEST_APPS_DIR}")
+
+    # Every x86_64 function that calls has .pdata, but those of unwind_noinfo,
+    # which -fno-asynchronous-unwind-tables leaves without
+    if (TEST_APPS_ARCH STREQUAL "x86_64")
+        file (GLOB TEST_APPS_PE_FILES "${TEST_APPS_DIR}/*.exe" "${TEST_APPS_DIR}/*.dll")
+        set (TEST_APPS_NOINFO_FILES ${TEST_APPS_PE_FILES})
+        list (FILTER TEST_APPS_PE_FILES EXCLUDE REGEX "/unwind_noinfo\\.exe$")
+        list (FILTER TEST_APPS_NOINFO_FILES INCLUDE REGEX "/unwind_noinfo\\.exe$")
+        add_test (
+            NAME apps/${TEST_APPS_BUILD}/check_pdata
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_pdata.py
+                --objdump=${CMAKE_OBJDUMP} ${TEST_APPS_PE_FILES}
+        )
+        set_tests_properties (apps/${TEST_APPS_BUILD}/check_pdata PROPERTIES LABELS apps)
+        if (TEST_APPS_NOINFO_FILES)
+            add_test (
+                NAME apps/${TEST_APPS_BUILD}/check_pdata_noinfo
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_pdata.py
+                    --objdump=${CMAKE_OBJDUMP} --expect-missing ${TEST_APPS_NOINFO_FILES}
+            )
+            set_tests_properties (apps/${TEST_APPS_BUILD}/check_pdata_noinfo PROPERTIES
+                LABELS apps)
+        endif ()
+    endif ()
     # The tests of this build
     set (TEST_APPS_BUILD_TESTS)
     if (TEST_APPS_ARCH STREQUAL CATCHSEGV_ARCH)
