@@ -444,6 +444,12 @@ if (MINGW)
     add_test_executable (unwind_nofp unwind_nofp.c)
     target_compile_options (unwind_nofp PRIVATE ${UNWIND_NOFP_FLAGS})
     target_link_options (unwind_nofp PRIVATE -Wl,-S)
+
+    # Nor unwind information, nor a PDB, so walks have to scan the stack
+    add_test_executable (unwind_noinfo unwind_nofp.c)
+    set_property (TARGET unwind_noinfo PROPERTY COMPILE_OPTIONS -O2 -fomit-frame-pointer
+        -fno-optimize-sibling-calls -fno-asynchronous-unwind-tables -fno-unwind-tables -g0)
+    set_property (TARGET unwind_noinfo PROPERTY LINK_OPTIONS -Wl,-S)
 endif ()
 
 # Modules with DWARF and modules with PDBs, whose frames unwind_mixed.c

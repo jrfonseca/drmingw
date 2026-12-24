@@ -102,6 +102,11 @@ if (TEST_APPS_WINE_VERSION AND TEST_APPS_WINE_VERSION VERSION_LESS 11.16 AND
 endif ()
 set (TEST_APPS_WINE_LA57_PDB_X86_64_DISABLED unwind_mixed)
 
+# Only on x86: on x86_64, unwind_noinfo has no .pdata for its own functions,
+# so can't dispatch its own exception, as ntdll faults unwinding it before any
+# debugger sees the crash; and on ARM64, mgwhelp leaves walks to DbgHelp.
+set (TEST_APPS_X86_ONLY unwind_noinfo)
+
 set (TEST_APPS_AEDEBUG_CHILDREN)
 
 if (TEST_APPS AND CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
@@ -215,6 +220,9 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
             # The lists below name either an app, for all its cases, or one
             # case of it, as <app>/<case>.
             if (TEST_APP_NAME IN_LIST TEST_APPS_DISABLED OR TEST_APP_ID IN_LIST TEST_APPS_DISABLED)
+                set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
+            endif ()
+            if (NOT TEST_APPS_ARCH STREQUAL "x86" AND TEST_APP_NAME IN_LIST TEST_APPS_X86_ONLY)
                 set_tests_properties (${TEST_NAME} PROPERTIES DISABLED TRUE)
             endif ()
             if (TEST_APPS_WINE_LA57 AND TEST_APPS_DEBUG_INFO STREQUAL "pdb" AND
