@@ -29,6 +29,7 @@ include_directories (
 )
 
 add_subdirectory (common)
+add_subdirectory (debugger)
 add_subdirectory (mgwhelp)
 add_subdirectory (drmingw)
 add_subdirectory (exchndl)

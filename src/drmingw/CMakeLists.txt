@@ -18,6 +18,7 @@ target_include_directories (drmingw PRIVATE
 set_property (TARGET drmingw APPEND_STRING PROPERTY LINK_FLAGS " -municode")
 
 target_link_libraries (drmingw
+    debugger
     common
     getoptW
     mgwhelp_implib

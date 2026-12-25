@@ -15,6 +15,7 @@ target_include_directories (test_common PRIVATE
     ${CMAKE_SOURCE_DIR}/src/common
 )
 target_link_libraries (test_common
+    debugger
     common
     mgwhelp_implib
     shell32

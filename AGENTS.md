@@ -12,7 +12,8 @@ Supported build targets: `mingw64` (x86_64), `mingw32` (i686), and with Clang/ll
 
 | Path | Contents |
 |---|---|
-| `src/common/` | Static library: debugger attach, logging, symbol lookup wrappers |
+| `src/common/` | Static library: logging, minidumps, symbol lookup wrappers |
+| `src/debugger/` | Static library: debugger attach and event loop, used by `drmingw.exe` and `catchsegv.exe` |
 | `src/mgwhelp/` | `mgwhelp.dll`: DbgHelp replacement that reads DWARF from MinGW PE binaries |
 | `src/exchndl/` | `exchndl.dll`: embeddable exception handler, writes `.RPT` reports |
 | `src/drmingw/` | `drmingw.exe`: the JIT debugger; registers itself to attach on crashes |
