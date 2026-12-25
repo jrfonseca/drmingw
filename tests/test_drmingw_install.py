@@ -28,7 +28,8 @@ can be 32-bit ones too.
 As this changes the machine-wide AeDebug registry key, it only runs under Wine
 (which is assumed to use a dedicated prefix) or in CI (where the machine is
 thrown away), and is skipped otherwise.  The original AeDebug values are
-restored afterwards regardless.
+restored afterwards regardless, within --timeout, after which CTest kills the
+test.
 
 This script runs natively, while the Windows executables it spawns
 (drmingw.exe, reg.exe and test_drmingw.exe) are run through the given emulator (e.g., Wine) when
@@ -42,6 +43,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 
 # How long to wait for any command to finish, in case a message box shows up.
@@ -49,6 +51,9 @@ TIMEOUT = 60
 
 # How long to wait for test_drmingw.exe, which waits up to TIMEOUT for each step.
 JIT_TIMEOUT = 5 * TIMEOUT
+
+# How long to leave, of --timeout, for restoring the AeDebug values
+RESTORE_TIME = 30
 
 # Exit code telling CTest the test was skipped (see SKIP_RETURN_CODE)
 EXIT_SKIP = 77
@@ -80,6 +85,8 @@ class Tester:
         # The registry views drmingw writes to: a 32-bit drmingw writes only
         # to the 32-bit view, while a 64-bit one writes to both.
         self.views = ['/reg:32'] if options.bits == 32 else ['/reg:64', '/reg:32']
+        self.timeout = options.timeout
+        self.deadline = None
         self.testNo = 0
         self.failures = 0
 
@@ -101,11 +108,17 @@ class Tester:
         cmd = self.emulator + args
         if not quiet:
             self.diagnostic(' '.join(cmd))
+        if self.deadline is not None:
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                self.diagnostic('skipped, as there is no time left before restoring')
+                return Result(None, '', '')
+            timeout = min(timeout, remaining)
         try:
             p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
                                timeout=timeout)
         except subprocess.TimeoutExpired:
-            self.diagnostic('time out (%u sec) exceeded' % timeout)
+            self.diagnostic('time out (%g sec) exceeded' % timeout)
             return Result(None, '', '')
         stdout = p.stdout.decode('utf-8', 'replace')
         stderr = p.stderr.decode('utf-8', 'replace')
@@ -220,6 +233,8 @@ class Tester:
     def runTests(self):
         saved = self.save()
         self.diagnostic('saved %r' % saved)
+        if self.timeout:
+            self.deadline = time.monotonic() + self.timeout - RESTORE_TIME
         try:
             self.testInstall()
             self.testInstallVerbose()
@@ -230,6 +245,7 @@ class Tester:
             self.testInstall()
             self.testConflict()
         finally:
+            self.deadline = None
             self.restore(saved)
             restored = self.save()
             self.ok(restored == saved, 'original AeDebug values restored (got %r)' % restored)
@@ -246,6 +262,8 @@ def main():
                         help='whether drmingw.exe is a 32 or 64 bits executable')
     parser.add_argument('--test-drmingw',
                         help='path to test_drmingw.exe, to test JIT debugging once installed')
+    parser.add_argument('--timeout', type=int,
+                        help='seconds after which the test is killed (CTest\'s TIMEOUT)')
     parser.add_argument('--child', action='append',
                         help='path to test_drmingw_child.exe, for --test-drmingw (repeatable)')
     parser.add_argument('drmingw', help='path to drmingw.exe')

@@ -1,5 +1,8 @@
 force_debug ()
 
+# Fail tests which hang, instead of stalling the whole build (see the end).
+set (TEST_TIMEOUT 300)
+
 
 #
 # test_common
@@ -557,6 +560,7 @@ add_test (
         ${CMAKE_CURRENT_SOURCE_DIR}/test_drmingw_install.py
         "--emulator=${CMAKE_CROSSCOMPILING_EMULATOR}"
         --bits=${DRMINGW_BITS}
+        --timeout=${TEST_TIMEOUT}
         --test-drmingw=$<TARGET_FILE:test_drmingw>
         --child=$<TARGET_FILE:test_drmingw_child>
         ${TEST_DRMINGW_INSTALL_CHILDREN}
@@ -643,4 +647,4 @@ endif ()
 #
 
 get_property (ALL_TESTS DIRECTORY PROPERTY TESTS)
-set_tests_properties (${ALL_TESTS} PROPERTIES TIMEOUT 300)
+set_tests_properties (${ALL_TESTS} PROPERTIES TIMEOUT ${TEST_TIMEOUT})
