@@ -16,3 +16,9 @@ set (ZSTD_LEGACY_SUPPORT OFF)
 set (ZSTD_MULTITHREAD_SUPPORT ON)
 
 add_subdirectory (zstd/build/cmake zstd EXCLUDE_FROM_ALL)
+
+install (
+    FILES zstd/LICENSE
+    DESTINATION doc
+    RENAME LICENSE-zstd.txt
+)
