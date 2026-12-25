@@ -56,7 +56,7 @@ EXPORTS
 	SymFromName
 	SymFunctionTableAccess
 	SymFunctionTableAccess64
-	SymGetLineFromAddr
+	SymGetLineFromAddr = MgwSymGetLineFromAddr
 	SymGetLineNext
 	SymGetLineNext64
 	SymGetLinePrev
@@ -72,8 +72,8 @@ EXPORTS
 	SymGetSearchPathW
 	SymGetSourceFileToken
 	SymGetSourceFileTokenW
-	SymGetSymFromAddr
-	SymGetSymFromAddr64
+	SymGetSymFromAddr = MgwSymGetSymFromAddr
+	SymGetSymFromAddr64 = MgwSymGetSymFromAddr64
 	SymGetSymFromName
 	SymGetSymFromName64
 	SymGetSymNext
@@ -82,8 +82,8 @@ EXPORTS
 	SymGetSymPrev64
 	SymGetTypeFromName
 	SymGetTypeInfo
-	SymLoadModule
-	SymLoadModule64
+	SymLoadModule = MgwSymLoadModule
+	SymLoadModule64 = MgwSymLoadModule64
 	SymMatchFileName
 	SymMatchFileNameW
 	SymMatchString
@@ -100,8 +100,8 @@ EXPORTS
 	SymSetScopeFromAddr
 	SymSetSearchPath
 	SymSetSearchPathW
-	SymUnDName
-	SymUnDName64
+	SymUnDName = MgwSymUnDName
+	SymUnDName64 = MgwSymUnDName64
 	SymUnloadModule = MgwSymUnloadModule
 	SymUnloadModule64 = MgwSymUnloadModule64
 	WinDbgExtensionDllInit

@@ -51,11 +51,107 @@ g_bStripped = FALSE;
 #define SymTagFunction 5
 
 
+// The entry points without a 64 suffix, whose types differ only on 32-bit.  On
+// 64-bit the headers define their names as the others', so look them up.
+typedef BOOL (WINAPI *PFN_SYMGETSYMFROMADDR)(HANDLE, DWORD_PTR, PDWORD_PTR, PIMAGEHLP_SYMBOL);
+typedef BOOL (WINAPI *PFN_SYMGETLINEFROMADDR)(HANDLE, DWORD_PTR, PDWORD, PIMAGEHLP_LINE);
+typedef DWORD_PTR (WINAPI *PFN_SYMLOADMODULE)(HANDLE, HANDLE, PCSTR, PCSTR, DWORD_PTR, DWORD);
+typedef BOOL (WINAPI *PFN_SYMUNDNAME)(PIMAGEHLP_SYMBOL, PSTR, DWORD);
+
+template <typename Pfn>
+static Pfn
+getMgwHelpProc(const char *szName)
+{
+    Pfn pfn = (Pfn)GetProcAddress(GetModuleHandleA("mgwhelp.dll"), szName);
+    if (!pfn) {
+        test_line(false, "GetProcAddress(\"%s\")", szName);
+    }
+    return pfn;
+}
+
+
 static DWORD64
 getModuleBase(PVOID pvAddr)
 {
     MEMORY_BASIC_INFORMATION mbi;
     return VirtualQuery(pvAddr, &mbi, sizeof mbi) ? (DWORD64)(UINT_PTR)mbi.AllocationBase : 0;
+}
+
+
+// Check that the older entry points agree with SymFromAddr's result
+static void
+checkOldSym(HANDLE hProcess, DWORD64 dwAddr, PSYMBOL_INFO pSymbol, DWORD64 dwExpectDisplacement)
+{
+    struct {
+        IMAGEHLP_SYMBOL64 Symbol;
+        CHAR Name[256];
+    } s;
+    memset(&s, 0xcc, sizeof s);
+    s.Symbol.SizeOfStruct = sizeof s.Symbol;
+    s.Symbol.MaxNameLength = sizeof s.Name;
+    DWORD64 Displacement = -1;
+    bool ok = SymGetSymFromAddr64(hProcess, dwAddr, &Displacement, &s.Symbol);
+    test_line(ok, "SymGetSymFromAddr64(%s)", pSymbol->Name);
+    if (ok) {
+        ok = strcmp(s.Symbol.Name, pSymbol->Name) == 0 && s.Symbol.Address == pSymbol->Address &&
+             s.Symbol.Size == pSymbol->Size && s.Symbol.Flags == pSymbol->Flags &&
+             Displacement == dwExpectDisplacement;
+        test_line(ok, "SymGetSymFromAddr64(%s) matches SymFromAddr", pSymbol->Name);
+        if (!ok) {
+            test_diagnostic("\"%s\"+0x%I64x at 0x%I64x, size 0x%lx, flags 0x%lx", s.Symbol.Name,
+                            Displacement, s.Symbol.Address, s.Symbol.Size, s.Symbol.Flags);
+        }
+    }
+
+    // Names too long are truncated
+    memset(&s, 0xcc, sizeof s);
+    s.Symbol.SizeOfStruct = sizeof s.Symbol;
+    s.Symbol.MaxNameLength = 3;
+    ok = SymGetSymFromAddr64(hProcess, dwAddr, NULL, &s.Symbol) &&
+         strncmp(s.Symbol.Name, pSymbol->Name, 2) == 0 && s.Symbol.Name[2] == '\0' &&
+         s.Symbol.Name[3] == '\xcc';
+    test_line(ok, "SymGetSymFromAddr64(%s) truncated", pSymbol->Name);
+
+    PFN_SYMGETSYMFROMADDR pfn = getMgwHelpProc<PFN_SYMGETSYMFROMADDR>("SymGetSymFromAddr");
+    struct {
+        IMAGEHLP_SYMBOL Symbol;
+        CHAR Name[256];
+    } old;
+    memset(&old, 0xcc, sizeof old);
+    old.Symbol.SizeOfStruct = sizeof old.Symbol;
+    old.Symbol.MaxNameLength = sizeof old.Name;
+    DWORD_PTR OldDisplacement = -1;
+    ok = pfn && pfn(hProcess, (DWORD_PTR)dwAddr, &OldDisplacement, &old.Symbol);
+    test_line(ok, "SymGetSymFromAddr(%s)", pSymbol->Name);
+    if (ok) {
+        ok = strcmp(old.Symbol.Name, pSymbol->Name) == 0 && old.Symbol.Address == pSymbol->Address &&
+             old.Symbol.Size == pSymbol->Size && old.Symbol.Flags == pSymbol->Flags &&
+             OldDisplacement == dwExpectDisplacement;
+        test_line(ok, "SymGetSymFromAddr(%s) matches SymFromAddr", pSymbol->Name);
+    }
+}
+
+
+static void
+checkOldLine(HANDLE hProcess, DWORD64 dwAddr, PIMAGEHLP_LINE64 pLine, DWORD dwExpectDisplacement)
+{
+    // The next lookup may reuse its buffer
+    char szFileName[1024];
+    lstrcpynA(szFileName, pLine->FileName, sizeof szFileName);
+
+    PFN_SYMGETLINEFROMADDR pfn = getMgwHelpProc<PFN_SYMGETLINEFROMADDR>("SymGetLineFromAddr");
+    IMAGEHLP_LINE Line;
+    memset(&Line, 0xcc, sizeof Line);
+    Line.SizeOfStruct = sizeof Line;
+    DWORD dwDisplacement = -1;
+    bool ok = pfn && pfn(hProcess, (DWORD_PTR)dwAddr, &dwDisplacement, &Line);
+    test_line(ok, "SymGetLineFromAddr(0x%I64x)", dwAddr);
+    if (ok) {
+        ok = strcmp(Line.FileName, szFileName) == 0 && Line.LineNumber == pLine->LineNumber &&
+             Line.Address == pLine->Address && Line.Key == pLine->Key &&
+             dwDisplacement == dwExpectDisplacement;
+        test_line(ok, "SymGetLineFromAddr(0x%I64x) matches SymGetLineFromAddr64", dwAddr);
+    }
 }
 
 
@@ -147,6 +243,8 @@ checkSym(HANDLE hProcess,
                  w.Symbol.Scope == s.Symbol.Scope && w.Symbol.Tag == s.Symbol.Tag;
             test_line(ok, "SymFromAddrW(&%s) matches SymFromAddr", szSymbolName);
         }
+
+        checkOldSym(hProcess, dwAddr, &s.Symbol, Displacement);
     }
 }
 
@@ -225,6 +323,8 @@ checkSymLine(HANDLE hProcess,
                  dwDisplacementW == dwDisplacement;
             test_line(ok, "SymGetLineFromAddrW64(&%s) matches SymGetLineFromAddr64", szSymbolName);
         }
+
+        checkOldLine(hProcess, dwAddr, &Line, dwDisplacement);
     }
 }
 
@@ -282,6 +382,42 @@ checkUnDecorate(const char *szDecoratedName, DWORD Flags, const char *szExpected
     test_line(ok, "UnDecorateSymbolNameW(\"%s\", 0x%lx)", szDecoratedName, Flags);
     if (!ok) {
         test_diagnostic("\"%s\" (%lu) != \"%s\"", szNameA, dwRet, szExpected);
+    }
+
+    // SymUnDName(64) take no flags, and give only the name.  Except Wine's, for
+    // MSVC's names, which are left to DbgHelp.
+    if (Flags != UNDNAME_NAME_ONLY || (szDecoratedName[0] == '?' && insideWine())) {
+        return;
+    }
+    struct {
+        IMAGEHLP_SYMBOL64 Symbol;
+        CHAR Name[256];
+    } s;
+    memset(&s, 0, sizeof s);
+    s.Symbol.SizeOfStruct = sizeof s.Symbol;
+    s.Symbol.MaxNameLength = sizeof s.Name;
+    lstrcpynA(s.Symbol.Name, szDecoratedName, sizeof s.Name);
+    memset(szName, 'x', sizeof szName);
+    ok = SymUnDName64(&s.Symbol, szName, sizeof szName) && strcmp(szName, szExpected) == 0;
+    test_line(ok, "SymUnDName64(\"%s\")", szDecoratedName);
+    if (!ok) {
+        test_diagnostic("\"%.*s\" != \"%s\"", (int)sizeof szName, szName, szExpected);
+    }
+
+    PFN_SYMUNDNAME pfn = getMgwHelpProc<PFN_SYMUNDNAME>("SymUnDName");
+    struct {
+        IMAGEHLP_SYMBOL Symbol;
+        CHAR Name[256];
+    } old;
+    memset(&old, 0, sizeof old);
+    old.Symbol.SizeOfStruct = sizeof old.Symbol;
+    old.Symbol.MaxNameLength = sizeof old.Name;
+    lstrcpynA(old.Symbol.Name, szDecoratedName, sizeof old.Name);
+    memset(szName, 'x', sizeof szName);
+    ok = pfn && pfn(&old.Symbol, szName, sizeof szName) && strcmp(szName, szExpected) == 0;
+    test_line(ok, "SymUnDName(\"%s\")", szDecoratedName);
+    if (!ok) {
+        test_diagnostic("\"%.*s\" != \"%s\"", (int)sizeof szName, szName, szExpected);
     }
 }
 
@@ -416,11 +552,25 @@ __asm__(
 // Look up foo() in a copy of this executable, loaded at a base where the
 // process' memory doesn't hold it.  A base of zero has DbgHelp choose one.
 static void
-checkUnmapped(HANDLE hProcess, const char *szSelf, const char *szCopy, DWORD64 BaseOfDll)
+checkUnmapped(HANDLE hProcess,
+              const char *szSelf,
+              const char *szCopy,
+              DWORD64 BaseOfDll,
+              const char *szFunction)
 {
-    DWORD64 dwBase = SymLoadModuleEx(hProcess, NULL, szCopy, NULL, BaseOfDll, 0, NULL, 0);
+    DWORD64 dwBase = 0;
+    if (strcmp(szFunction, "SymLoadModuleEx") == 0) {
+        dwBase = SymLoadModuleEx(hProcess, NULL, szCopy, NULL, BaseOfDll, 0, NULL, 0);
+    } else if (strcmp(szFunction, "SymLoadModule64") == 0) {
+        dwBase = SymLoadModule64(hProcess, NULL, szCopy, NULL, BaseOfDll, 0);
+    } else {
+        PFN_SYMLOADMODULE pfn = getMgwHelpProc<PFN_SYMLOADMODULE>(szFunction);
+        if (pfn) {
+            dwBase = pfn(hProcess, NULL, szCopy, NULL, (DWORD_PTR)BaseOfDll, 0);
+        }
+    }
     bool ok = BaseOfDll ? dwBase == BaseOfDll : dwBase != 0;
-    test_line(ok, "SymLoadModuleEx(\"%s\", 0x%I64x) = 0x%I64x", szCopy, BaseOfDll, dwBase);
+    test_line(ok, "%s(\"%s\", 0x%I64x) = 0x%I64x", szFunction, szCopy, BaseOfDll, dwBase);
     if (!ok) {
         test_diagnostic_last_error();
         return;
@@ -444,6 +594,7 @@ checkUnmapped(HANDLE hProcess, const char *szSelf, const char *szCopy, DWORD64 B
                       s.Symbol.ModBase == dwBase && s.Symbol.Address == dwAddr,
                   "SymFromAddr(unmapped foo) = \"%s\"+0x%I64x at 0x%I64x of 0x%I64x",
                   s.Symbol.Name, Displacement, s.Symbol.Address, s.Symbol.ModBase);
+        checkOldSym(hProcess, dwAddr, &s.Symbol, Displacement);
     }
 
     if (!g_bStripped) {
@@ -455,6 +606,9 @@ checkUnmapped(HANDLE hProcess, const char *szSelf, const char *szCopy, DWORD64 B
         test_line(ok && Line.LineNumber == foo_line && comparePath(Line.FileName, __FILE__) &&
                       Line.Address == dwAddr,
                   "SymGetLineFromAddr64(unmapped foo)");
+        if (ok) {
+            checkOldLine(hProcess, dwAddr, &Line, dwDisplacement);
+        }
     }
 
     test_line(SymUnloadModule64(hProcess, dwBase), "SymUnloadModule64(0x%I64x)", dwBase);
@@ -577,6 +731,10 @@ main(int argc, char **argv)
         checkUnDecorate(MANGLED_EXPORT_C, UNDNAME_NAME_ONLY, "test_mgwhelp_ns::export_c");
         checkUnDecorate(MANGLED_EXPORT_C, UNDNAME_NO_ARGUMENTS, "test_mgwhelp_ns::export_c");
 
+        // An MSVC name, which is left to DbgHelp
+        checkUnDecorate("?f@@YAXXZ", UNDNAME_COMPLETE, "void __cdecl f(void)");
+        checkUnDecorate("?f@@YAXXZ", UNDNAME_NAME_ONLY, "f");
+
         // C++20 module-attached name and templated lambda
         checkUnDecorate("_ZW3mod1fv", UNDNAME_COMPLETE, "f@mod()");
         checkUnDecorate("_ZZ4mainENKUlTyT_E_clIiEEDaS_", UNDNAME_COMPLETE,
@@ -641,7 +799,9 @@ main(int argc, char **argv)
         test_line(dwFreeBase != 0, "findFreeBase()");
         // The split builds' debug files aren't next to the copy
         if (pNtHeaders->FileHeader.NumberOfSymbols) {
-            checkUnmapped(hProcess, szSelf, szCopy, dwFreeBase);
+            checkUnmapped(hProcess, szSelf, szCopy, dwFreeBase, "SymLoadModuleEx");
+            checkUnmapped(hProcess, szSelf, szCopy, dwFreeBase, "SymLoadModule64");
+            checkUnmapped(hProcess, szSelf, szCopy, dwFreeBase, "SymLoadModule");
         }
 
         // Or once cleaned up
@@ -663,7 +823,8 @@ main(int argc, char **argv)
         if (pNtHeaders->FileHeader.NumberOfSymbols) {
             ok = SymInitialize(hProcess, "", FALSE);
             test_line(ok, "SymInitialize()");
-            checkUnmapped(hProcess, szSelf, szCopy, 0);
+            checkUnmapped(hProcess, szSelf, szCopy, 0, "SymLoadModuleEx");
+            checkUnmapped(hProcess, szSelf, szCopy, 0, "SymLoadModule64");
             SymCleanup(hProcess);
         }
     }

@@ -637,6 +637,20 @@ mgwhelp_module_loaded(HANDLE hProcess, HANDLE hFile, PCWSTR ImageName, DWORD64 B
 }
 
 
+static void
+mgwhelp_module_loaded(HANDLE hProcess, HANDLE hFile, PCSTR ImageName, DWORD64 BaseOfDll,
+                      DWORD64 dwRet)
+{
+    wchar_t ImageNameBuf[MAX_PATH];
+    PCWSTR ImageNameW = nullptr;
+    if (ImageName) {
+        MultiByteToWideChar(CP_ACP, 0, ImageName, -1, ImageNameBuf, _countof(ImageNameBuf));
+        ImageNameW = ImageNameBuf;
+    }
+    mgwhelp_module_loaded(hProcess, hFile, ImageNameW, BaseOfDll, dwRet);
+}
+
+
 DWORD64 WINAPI
 MgwSymLoadModuleEx(HANDLE hProcess,
                    HANDLE hFile,
@@ -652,13 +666,7 @@ MgwSymLoadModuleEx(HANDLE hProcess,
     dwRet =
         SymLoadModuleEx(hProcess, hFile, ImageName, ModuleName, BaseOfDll, DllSize, Data, Flags);
 
-    wchar_t ImageNameBuf[MAX_PATH];
-    PCWSTR ImageNameW = nullptr;
-    if (ImageName) {
-        MultiByteToWideChar(CP_ACP, 0, ImageName, -1, ImageNameBuf, _countof(ImageNameBuf));
-        ImageNameW = ImageNameBuf;
-    }
-    mgwhelp_module_loaded(hProcess, hFile, ImageNameW, BaseOfDll, dwRet);
+    mgwhelp_module_loaded(hProcess, hFile, ImageName, BaseOfDll, dwRet);
 
     return dwRet;
 }
@@ -713,13 +721,20 @@ GetModuleBase(HANDLE hProcess, DWORD64 dwAddress)
 }
 
 
+static bool
+is_itanium_mangled(const char *name)
+{
+    return name[0] == '_' && name[1] == 'Z';
+}
+
+
 static char *
 demangle(const char *mangled, DWORD Flags)
 {
     assert(mangled);
 
     // There can be false positives, such as "_ZwTerminateProcess@8"
-    if (mangled[0] != '_' || mangled[1] != 'Z') {
+    if (!is_itanium_mangled(mangled)) {
         return NULL;
     }
 
@@ -1025,4 +1040,132 @@ MgwUnDecorateSymbolNameW(PCWSTR DecoratedName,
     }
 
     return UnDecorateSymbolNameW(DecoratedName, UnDecoratedName, UndecoratedLength, Flags);
+}
+
+
+/*
+ * Older entry points.  Those without a 64 suffix take 32-bit addresses on
+ * 32-bit, but are the same as the others on 64-bit, where the headers define
+ * the names of their types and functions as the others'.
+ */
+
+
+DWORD64 WINAPI
+MgwSymLoadModule64(HANDLE hProcess,
+                   HANDLE hFile,
+                   PCSTR ImageName,
+                   PCSTR ModuleName,
+                   DWORD64 BaseOfDll,
+                   DWORD SizeOfDll)
+{
+    DWORD64 dwRet = SymLoadModule64(hProcess, hFile, ImageName, ModuleName, BaseOfDll, SizeOfDll);
+    mgwhelp_module_loaded(hProcess, hFile, ImageName, BaseOfDll, dwRet);
+    return dwRet;
+}
+
+
+DWORD_PTR WINAPI
+MgwSymLoadModule(HANDLE hProcess,
+                 HANDLE hFile,
+                 PCSTR ImageName,
+                 PCSTR ModuleName,
+                 DWORD_PTR BaseOfDll,
+                 DWORD SizeOfDll)
+{
+    DWORD_PTR dwRet = SymLoadModule(hProcess, hFile, ImageName, ModuleName, BaseOfDll, SizeOfDll);
+    mgwhelp_module_loaded(hProcess, hFile, ImageName, BaseOfDll, dwRet);
+    return dwRet;
+}
+
+
+template <typename Address, typename Symbol>
+static BOOL
+get_sym_from_addr(HANDLE hProcess, Address dwAddr, Address *pdwDisplacement, Symbol *pSymbol)
+{
+    std::vector<char> buffer(sizeof(SYMBOL_INFO) + pSymbol->MaxNameLength);
+    PSYMBOL_INFO pInfo = (PSYMBOL_INFO)buffer.data();
+    pInfo->SizeOfStruct = sizeof *pInfo;
+    pInfo->MaxNameLen = pSymbol->MaxNameLength;
+    DWORD64 Displacement = 0;
+    if (!MgwSymFromAddr(hProcess, dwAddr, &Displacement, pInfo)) {
+        return FALSE;
+    }
+
+    pSymbol->Address = (Address)pInfo->Address;
+    pSymbol->Size = pInfo->Size;
+    pSymbol->Flags = pInfo->Flags;
+    copy_truncated(pSymbol->Name, pSymbol->MaxNameLength, std::string(pInfo->Name));
+    if (pdwDisplacement) {
+        *pdwDisplacement = (Address)Displacement;
+    }
+    return TRUE;
+}
+
+
+BOOL WINAPI
+MgwSymGetSymFromAddr64(HANDLE hProcess,
+                       DWORD64 qwAddr,
+                       PDWORD64 pdwDisplacement,
+                       PIMAGEHLP_SYMBOL64 Symbol)
+{
+    return get_sym_from_addr(hProcess, qwAddr, pdwDisplacement, Symbol);
+}
+
+
+BOOL WINAPI
+MgwSymGetSymFromAddr(HANDLE hProcess,
+                     DWORD_PTR dwAddr,
+                     PDWORD_PTR pdwDisplacement,
+                     PIMAGEHLP_SYMBOL Symbol)
+{
+    return get_sym_from_addr(hProcess, dwAddr, pdwDisplacement, Symbol);
+}
+
+
+BOOL WINAPI
+MgwSymGetLineFromAddr(HANDLE hProcess,
+                      DWORD_PTR dwAddr,
+                      PDWORD pdwDisplacement,
+                      PIMAGEHLP_LINE Line)
+{
+    IMAGEHLP_LINE64 Line64;
+    ZeroMemory(&Line64, sizeof Line64);
+    Line64.SizeOfStruct = sizeof Line64;
+    if (!MgwSymGetLineFromAddr64(hProcess, dwAddr, pdwDisplacement, &Line64)) {
+        return FALSE;
+    }
+
+    Line->Key = Line64.Key;
+    Line->LineNumber = Line64.LineNumber;
+    Line->FileName = Line64.FileName;
+    Line->Address = (DWORD_PTR)Line64.Address;
+    return TRUE;
+}
+
+
+// What Microsoft's SymUnDName64 gives for MSVC's names
+static BOOL
+undecorate_name_only(PCSTR Name, PSTR UnDecName, DWORD UnDecNameLength)
+{
+    return MgwUnDecorateSymbolName(Name, UnDecName, UnDecNameLength, UNDNAME_NAME_ONLY) != 0;
+}
+
+
+BOOL WINAPI
+MgwSymUnDName64(PIMAGEHLP_SYMBOL64 sym, PSTR UnDecName, DWORD UnDecNameLength)
+{
+    if (is_itanium_mangled(sym->Name)) {
+        return undecorate_name_only(sym->Name, UnDecName, UnDecNameLength);
+    }
+    return SymUnDName64(sym, UnDecName, UnDecNameLength);
+}
+
+
+BOOL WINAPI
+MgwSymUnDName(PIMAGEHLP_SYMBOL sym, PSTR UnDecName, DWORD UnDecNameLength)
+{
+    if (is_itanium_mangled(sym->Name)) {
+        return undecorate_name_only(sym->Name, UnDecName, UnDecNameLength);
+    }
+    return SymUnDName(sym, UnDecName, UnDecNameLength);
 }

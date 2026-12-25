@@ -88,3 +88,43 @@ MgwUnDecorateSymbolNameW(PCWSTR DecoratedName,
                          PWSTR UnDecoratedName,
                          DWORD UndecoratedLength,
                          DWORD Flags);
+
+EXTERN_C DWORD64 WINAPI
+MgwSymLoadModule64(HANDLE hProcess,
+                   HANDLE hFile,
+                   PCSTR ImageName,
+                   PCSTR ModuleName,
+                   DWORD64 BaseOfDll,
+                   DWORD SizeOfDll);
+
+EXTERN_C DWORD_PTR WINAPI
+MgwSymLoadModule(HANDLE hProcess,
+                 HANDLE hFile,
+                 PCSTR ImageName,
+                 PCSTR ModuleName,
+                 DWORD_PTR BaseOfDll,
+                 DWORD SizeOfDll);
+
+EXTERN_C BOOL WINAPI
+MgwSymGetSymFromAddr64(HANDLE hProcess,
+                       DWORD64 qwAddr,
+                       PDWORD64 pdwDisplacement,
+                       PIMAGEHLP_SYMBOL64 Symbol);
+
+EXTERN_C BOOL WINAPI
+MgwSymGetSymFromAddr(HANDLE hProcess,
+                     DWORD_PTR dwAddr,
+                     PDWORD_PTR pdwDisplacement,
+                     PIMAGEHLP_SYMBOL Symbol);
+
+EXTERN_C BOOL WINAPI
+MgwSymGetLineFromAddr(HANDLE hProcess,
+                      DWORD_PTR dwAddr,
+                      PDWORD pdwDisplacement,
+                      PIMAGEHLP_LINE Line);
+
+EXTERN_C BOOL WINAPI
+MgwSymUnDName64(PIMAGEHLP_SYMBOL64 sym, PSTR UnDecName, DWORD UnDecNameLength);
+
+EXTERN_C BOOL WINAPI
+MgwSymUnDName(PIMAGEHLP_SYMBOL sym, PSTR UnDecName, DWORD UnDecNameLength);
