@@ -27,7 +27,7 @@ To install enter
 
 Dr. Mingw will register itself as the JIT debugger by writing into the system registry. Make sure you have Administrator rights. See [this page](https://docs.microsoft.com/en-gb/windows/win32/debug/configuring-automatic-debugging) and [this page](https://docs.microsoft.com/en-us/windows-hardware/drivers/debugger/enabling-postmortem-debugging) for more information on how this works.
 
-If the installation is successful, the following message box should appear:
+If the installation is successful, the following message should appear:
 
 ![Install](img/install.png)
 
@@ -59,7 +59,7 @@ The following table describes the Dr. Mingw command-line options.  All command-l
 | **-V**         | **--version**          | Print version and exit |
 | **-i**         | **--install**          | Install as the default JIT debugger |
 | **-u**         | **--uninstall**        | Uninstall |
-|                | **--unattended**       | Don't show message boxes when installing or uninstalling, but report errors on stderr and through the exit code |
+|                | **--unattended**       | Don't show dialogs when installing or uninstalling, but report errors on stderr and through the exit code |
 | **-p** _pid_   | **--process-id=**_pid_ | Attach to the process with the given identifier |
 | **-e** _event_ | **--event=**_event_    | Signal an event after process is attached |
 | **-j** _address_ | **--jdinfo=**_address_ | Report the exception of the [`JIT_DEBUG_INFO`](https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/-jdinfo--use-jit-debug-info-) at the given (hexadecimal) address of the process, rather than waiting for the exception to be raised again.  Registered by **-i**, except under Wine, which doesn't pass it. |

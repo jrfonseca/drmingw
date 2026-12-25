@@ -23,10 +23,13 @@
 #define IDM_ACCEL   12
 
 #define IDD_ABOUT 101
+#define IDD_NOTICE 102
 
 #define IDC_MESSAGE 1001
 #define IDC_OK      1002
 #define IDC_STATUS  1003
+#define IDC_NOTICE_ICON 1004
+#define IDC_NOTICE_TEXT 1005
 
 #define CM_FILE_SAVE_LOG_AS 9001
 #define CM_FILE_EXIT   9002

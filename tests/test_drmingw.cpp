@@ -50,7 +50,7 @@
  *
  *   test_drmingw.exe --options <path/to/drmingw.exe>
  *
- * checks the message boxes drmingw shows for help, version, and command line
+ * checks the dialogs drmingw shows for help, version, and command line
  * errors, and when it fails to attach.
  *
  *   test_drmingw.exe --aedebug [--expect-jdinfo] <path/to/test_drmingw_child.exe>
@@ -523,7 +523,7 @@ normalizeNewlines(const std::wstring &text)
 }
 
 
-// Concatenate the text of a dialog's static controls, e.g., a message box's
+// Concatenate the text of a dialog's static controls, e.g., a notice's
 // message.
 static BOOL CALLBACK
 appendStaticTextProc(HWND hWnd, LPARAM lParam)
@@ -567,11 +567,6 @@ dismissDialog(HWND hDlg, int nId, unsigned *pAttempts = NULL)
     unsigned attempts = 0;
     DWORD dwStart = GetTickCount();
     do {
-        // On Windows, the sole button of a MB_OK message box has the IDCANCEL
-        // ID, and commands from buttons it lacks are ignored.
-        if (nId == IDOK && !GetDlgItem(hDlg, IDOK) && GetDlgItem(hDlg, IDCANCEL)) {
-            nId = IDCANCEL;
-        }
         ++attempts;
         PostMessageW(hDlg, WM_COMMAND, MAKEWPARAM(nId, BN_CLICKED), 0);
         DWORD dwAttemptStart = GetTickCount();
@@ -824,12 +819,12 @@ checkExit(HANDLE hProcess, DWORD dwExpectedExitCode, const wchar_t *szArgs)
 }
 
 
-// Run drmingw with options which make it show a message box and exit.
+// Run drmingw with options which make it show a notice and exit.
 static void
-testMessageBox(const wchar_t *szDrMingw,
-               const wchar_t *szArgs,
-               const wchar_t *szExpected,
-               DWORD dwExpectedExitCode)
+testNotice(const wchar_t *szDrMingw,
+           const wchar_t *szArgs,
+           const wchar_t *szExpected,
+           DWORD dwExpectedExitCode)
 {
     PROCESS_INFORMATION pi;
     if (!spawn(szDrMingw, szArgs, &pi)) {
@@ -837,7 +832,7 @@ testMessageBox(const wchar_t *szDrMingw,
     }
 
     HWND hDlg = waitForWindow(pi.dwProcessId, L"#32770");
-    test_line(hDlg != NULL, "drmingw %ls message box", szArgs);
+    test_line(hDlg != NULL, "drmingw %ls notice", szArgs);
     if (hDlg) {
         std::wstring text = getDialogText(hDlg);
         bool ok = text.find(szExpected) != std::wstring::npos;
@@ -845,7 +840,7 @@ testMessageBox(const wchar_t *szDrMingw,
         if (!ok) {
             test_diagnostic("got \"%ls\"", text.c_str());
         }
-        test_line(dismissDialog(hDlg, IDOK), "drmingw %ls message box dismissed", szArgs);
+        test_line(dismissDialog(hDlg, IDOK), "drmingw %ls notice dismissed", szArgs);
     }
 
     checkExit(pi.hProcess, dwExpectedExitCode, szArgs);
@@ -854,7 +849,7 @@ testMessageBox(const wchar_t *szDrMingw,
 
 
 // Attach to a process which doesn't exist, which reports the error in the
-// status bar, rather than in a message box.
+// status bar, rather than in a notice.
 static void
 testAttachFailure(const wchar_t *szDrMingw)
 {
@@ -878,7 +873,7 @@ testAttachFailure(const wchar_t *szDrMingw)
         FindWindowData data = {pi.dwProcessId, L"#32770", NULL, NULL};
         EnumWindows(findWindowProc, reinterpret_cast<LPARAM>(&data));
         HWND hDlg = data.hWnd;
-        test_line(hDlg == NULL, "drmingw %ls shows no message box", szArgs);
+        test_line(hDlg == NULL, "drmingw %ls shows no notice", szArgs);
         if (hDlg) {
             test_diagnostic("%ls", getDialogText(hDlg).c_str());
             dismissDialog(hDlg, IDOK);
@@ -892,20 +887,54 @@ testAttachFailure(const wchar_t *szDrMingw)
 }
 
 
+// Notices close by themselves, except the usage.
+static void
+testNoticeTimeout(const wchar_t *szDrMingw)
+{
+    SetEnvironmentVariableW(L"DRMINGW_NOTICE_TIMEOUT", L"1");
+
+    PROCESS_INFORMATION pi;
+    if (spawn(szDrMingw, L"-V", &pi)) {
+        checkExit(pi.hProcess, 0, L"-V");
+        CloseHandle(pi.hProcess);
+    }
+    if (spawn(szDrMingw, L"-x", &pi)) {
+        checkExit(pi.hProcess, 1, L"-x");
+        CloseHandle(pi.hProcess);
+    }
+
+    if (spawn(szDrMingw, L"-h", &pi)) {
+        HWND hDlg = waitForWindow(pi.dwProcessId, L"#32770");
+        test_line(hDlg != NULL, "drmingw -h notice");
+        if (hDlg) {
+            bool ok = WaitForSingleObject(pi.hProcess, 3000) == WAIT_TIMEOUT;
+            test_line(ok, "drmingw -h notice stays open");
+            dismissDialog(hDlg, IDOK);
+        }
+        checkExit(pi.hProcess, 0, L"-h");
+        CloseHandle(pi.hProcess);
+    }
+}
+
+
 static void
 testOptions(const wchar_t *szDrMingw)
 {
-    testMessageBox(szDrMingw, L"", L"Usage: drmingw [OPTIONS]", 0);
-    testMessageBox(szDrMingw, L"-h", L"Usage: drmingw [OPTIONS]", 0);
-    testMessageBox(szDrMingw, L"-V", L"DrMingw ", 0);
-    testMessageBox(szDrMingw, L"-x", L"Invalid option '-x'", 1);
-    testMessageBox(szDrMingw, L"--bogus", L"Invalid option '--bogus'", 1);
-    testMessageBox(szDrMingw, L"-p 1 -p 2", L"`--process-id' (`-p') option redeclared", 1);
-    testMessageBox(szDrMingw, L"-e 1 -e 2", L"`--event' (`-e') option redeclared", 1);
-    testMessageBox(szDrMingw, L"-j 1 -j 2", L"`--jdinfo' (`-j') option redeclared", 1);
-    testMessageBox(szDrMingw, L"-p test_drmingw_does_not_exist.exe", L"Invalid process", 1);
-    testMessageBox(szDrMingw, L"-i -u", L"conflicting options", 1);
+    // Don't let notices close before they are checked
+    SetEnvironmentVariableW(L"DRMINGW_NOTICE_TIMEOUT", L"0");
+
+    testNotice(szDrMingw, L"", L"Usage: drmingw [OPTIONS]", 0);
+    testNotice(szDrMingw, L"-h", L"Usage: drmingw [OPTIONS]", 0);
+    testNotice(szDrMingw, L"-V", L"DrMingw ", 0);
+    testNotice(szDrMingw, L"-x", L"Invalid option '-x'", 1);
+    testNotice(szDrMingw, L"--bogus", L"Invalid option '--bogus'", 1);
+    testNotice(szDrMingw, L"-p 1 -p 2", L"`--process-id' (`-p') option redeclared", 1);
+    testNotice(szDrMingw, L"-e 1 -e 2", L"`--event' (`-e') option redeclared", 1);
+    testNotice(szDrMingw, L"-j 1 -j 2", L"`--jdinfo' (`-j') option redeclared", 1);
+    testNotice(szDrMingw, L"-p test_drmingw_does_not_exist.exe", L"Invalid process", 1);
+    testNotice(szDrMingw, L"-i -u", L"conflicting options", 1);
     testAttachFailure(szDrMingw);
+    testNoticeTimeout(szDrMingw);
 }
 
 

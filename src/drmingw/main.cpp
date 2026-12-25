@@ -34,6 +34,7 @@
 #include "dialog.h"
 #include "errmsg.h"
 #include "log.h"
+#include "notice.h"
 #include "outdbg.h"
 #include "version.h"
 #include "wine.h"
@@ -48,29 +49,29 @@ static int unattended_given = 0; /* Whether unattended was given.  */
 static void
 help(void)
 {
-    MessageBoxW(NULL,
-                L"" VER_PRODUCTNAME_STR L" version " VER_PRODUCTVERSION_STR L"\r\n"
-                L"" VER_LEGALCOPYRIGHT_STR L"\r\n"
-                L"\r\n"
-                L"Usage: drmingw [OPTIONS]\r\n"
-                L"\r\n"
-                L"Options:\r\n"
-                L"  -h, --help\tPrint help and exit\r\n"
-                L"  -V, --version\tPrint version and exit\r\n"
-                L"  -i, --install\tInstall as the default JIT debugger\r\n"
-                L"  -u, --uninstall\tUninstall\r\n"
-                L"  --unattended\tDon't show message boxes when installing or uninstalling\r\n"
-                L"  -pLONG, --process-id=LONG\r\n"
-                L"\t\tAttach to the process with the given identifier\r\n"
-                L"  -eLONG, --event=LONG\r\n"
-                L"\t\tSignal an event after process is attached\r\n"
-                L"  -jADDRESS, --jdinfo=ADDRESS\r\n"
-                L"\t\tReport the exception of the JIT_DEBUG_INFO at the given\r\n"
-                L"\t\taddress (hexadecimal) of the process\r\n"
-                L"  -b, --breakpoint\tTreat debug breakpoints as exceptions\r\n"
-                L"  -v, --verbose\tVerbose output (repeat for more)\r\n"
-                L"  -d, --debug\tDebug output\r\n",
-                L"" PACKAGE, MB_OK | MB_ICONINFORMATION);
+    showNotice(MB_ICONINFORMATION,
+               L"" VER_PRODUCTNAME_STR L" version " VER_PRODUCTVERSION_STR L"\r\n"
+               L"" VER_LEGALCOPYRIGHT_STR L"\r\n"
+               L"\r\n"
+               L"Usage: drmingw [OPTIONS]\r\n"
+               L"\r\n"
+               L"Options:\r\n"
+               L"  -h, --help\tPrint help and exit\r\n"
+               L"  -V, --version\tPrint version and exit\r\n"
+               L"  -i, --install\tInstall as the default JIT debugger\r\n"
+               L"  -u, --uninstall\tUninstall\r\n"
+               L"  --unattended\tDon't show dialogs when installing or uninstalling\r\n"
+               L"  -pLONG, --process-id=LONG\r\n"
+               L"\t\tAttach to the process with the given identifier\r\n"
+               L"  -eLONG, --event=LONG\r\n"
+               L"\t\tSignal an event after process is attached\r\n"
+               L"  -jADDRESS, --jdinfo=ADDRESS\r\n"
+               L"\t\tReport the exception of the JIT_DEBUG_INFO at the given\r\n"
+               L"\t\taddress (hexadecimal) of the process\r\n"
+               L"  -b, --breakpoint\tTreat debug breakpoints as exceptions\r\n"
+               L"  -v, --verbose\tVerbose output (repeat for more)\r\n"
+               L"  -d, --debug\tDebug output\r\n",
+               NOTICE_NO_TIMEOUT);
 }
 
 
@@ -85,7 +86,7 @@ report(UINT uType, LPCWSTR lpText)
             fflush(stderr);
         }
     } else {
-        MessageBoxW(NULL, lpText, L"DrMingw", MB_OK | uType);
+        showNotice(uType, lpText);
     }
 }
 
@@ -295,7 +296,7 @@ wmain(int argc, wchar_t **argv)
                     // Unrecognized long options, which leave optopt unset
                     swprintf(szErrMsg, 512, L"Invalid option '%ls'", argv[optind - 1]);
                 }
-                MessageBoxW(NULL, szErrMsg, L"" PACKAGE, MB_OK | MB_ICONSTOP);
+                showNotice(MB_ICONERROR, szErrMsg);
                 return 1;
             }
             /* fall-through */
@@ -304,7 +305,7 @@ wmain(int argc, wchar_t **argv)
             return 0;
 
         case 'V': /* Print version and exit.  */
-            MessageBoxW(NULL, L"" PACKAGE L" " PACKAGE_VERSION, L"" PACKAGE, MB_OK | MB_ICONINFORMATION);
+            showNotice(MB_ICONINFORMATION, L"" PACKAGE L" " PACKAGE_VERSION);
             return 0;
 
         case 'i': /* Install as the default JIT debugger.  */
@@ -315,14 +316,13 @@ wmain(int argc, wchar_t **argv)
             uninstall_given = 1;
             break;
 
-        case 'U': /* Don't show message boxes when installing or uninstalling.  */
+        case 'U': /* Don't show dialogs when installing or uninstalling.  */
             unattended_given = 1;
             break;
 
         case 'p': /* Attach to the process with the given identifier.  */
             if (process_id_given) {
-                MessageBoxW(NULL, L"`--process-id' (`-p') option redeclared", L"" PACKAGE,
-                            MB_OK | MB_ICONSTOP);
+                showNotice(MB_ICONERROR, L"`--process-id' (`-p') option redeclared");
                 return 1;
             }
             process_id_given = 1;
@@ -333,15 +333,14 @@ wmain(int argc, wchar_t **argv)
                 dwProcessId = getProcessIdByName(optarg);
             }
             if (!dwProcessId) {
-                MessageBoxW(NULL, L"Invalid process", L"" PACKAGE, MB_OK | MB_ICONSTOP);
+                showNotice(MB_ICONERROR, L"Invalid process");
                 return 1;
             }
             break;
 
         case 'e': /* Signal an event after process is attached.  */
             if (debugOptions.hEvent) {
-                MessageBoxW(NULL, L"`--event' (`-e') option redeclared", L"" PACKAGE,
-                            MB_OK | MB_ICONSTOP);
+                showNotice(MB_ICONERROR, L"`--event' (`-e') option redeclared");
                 return 1;
             }
             debugOptions.hEvent = (HANDLE)(INT_PTR)wcstol(optarg, NULL, 0);
@@ -349,8 +348,7 @@ wmain(int argc, wchar_t **argv)
 
         case 'j': /* Report the exception of the given JIT_DEBUG_INFO.  */
             if (debugOptions.jitDebugInfo) {
-                MessageBoxW(NULL, L"`--jdinfo' (`-j') option redeclared", L"" PACKAGE,
-                            MB_OK | MB_ICONSTOP);
+                showNotice(MB_ICONERROR, L"`--jdinfo' (`-j') option redeclared");
                 return 1;
             }
             debugOptions.jitDebugInfo = wcstoull(optarg, NULL, 16);
@@ -378,14 +376,14 @@ wmain(int argc, wchar_t **argv)
         {
             wchar_t szErrMsg[512];
             swprintf(szErrMsg, 512, L"Unexpected option '-%c'", c);
-            MessageBoxW(NULL, szErrMsg, L"" PACKAGE, MB_OK | MB_ICONSTOP);
+            showNotice(MB_ICONERROR, szErrMsg);
             return 1;
         }
         }
     }
 
     if (install_given && uninstall_given) {
-        report(MB_ICONSTOP, L"conflicting options `--install' (`-i') and `--uninstall' (`-u')");
+        report(MB_ICONERROR, L"conflicting options `--install' (`-i') and `--uninstall' (`-u')");
         return 1;
     }
 

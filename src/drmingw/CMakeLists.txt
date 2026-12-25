@@ -3,6 +3,7 @@ include(CPack)
 add_executable (drmingw WIN32
     dialog.cpp
     main.cpp
+    notice.cpp
     resource.rc
 )
 
