@@ -780,7 +780,9 @@ MgwSymGetLineFromAddr64(HANDLE hProcess,
         Line->FileName = FileName;
         WideCharToMultiByte(CP_ACP, 0, LineW.FileName, -1, Line->FileName, sizeof(FileName),
                             nullptr, nullptr);
+        Line->Key = LineW.Key;
         Line->LineNumber = LineW.LineNumber;
+        Line->Address = LineW.Address;
         return TRUE;
     } else {
         return FALSE;
@@ -984,7 +986,9 @@ MgwSymGetLineFromAddrW64(HANDLE hProcess,
             static wchar_t buf[1024];
             Line->FileName = buf;
             wcsncpy(buf, info.filename.c_str(), _countof(buf));
+            Line->Key = NULL;
             Line->LineNumber = info.line;
+            Line->Address = dwAddr - info.offset_addr;
 
             if (pdwDisplacement) {
                 *pdwDisplacement = info.offset_addr;

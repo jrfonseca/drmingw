@@ -171,9 +171,9 @@ checkSymLine(HANDLE hProcess,
     }
 
     // Test SymGetLineFromAddr64
-    DWORD dwDisplacement;
+    DWORD dwDisplacement = -1;
     IMAGEHLP_LINE64 Line;
-    ZeroMemory(&Line, sizeof Line);
+    memset(&Line, 0xcc, sizeof Line);
     Line.SizeOfStruct = sizeof Line;
     ok = SymGetLineFromAddr64(hProcess, dwAddr, &dwDisplacement, &Line);
     test_line(ok, "SymGetLineFromAddr64(&%s)", szSymbolName);
@@ -192,11 +192,38 @@ checkSymLine(HANDLE hProcess,
             test_diagnostic("LineNumber = %lu != %lu",
                             Line.LineNumber, dwLineNumber);
         }
-        ok = dwDisplacement == dwExpectDisplacement;
-        test_line(ok, "SymGetLineFromAddr64(&%s).Displacement", szSymbolName);
+        // The displacement is from the start of the line, not of the function
+        ok = Line.Address + dwDisplacement == dwAddr && dwDisplacement <= dwExpectDisplacement;
+        test_line(ok, "SymGetLineFromAddr64(&%s).Address", szSymbolName);
         if (!ok) {
-            test_diagnostic("Displacement = %lx != %I64x",
-                            dwDisplacement, dwExpectDisplacement);
+            test_diagnostic("0x%I64x + 0x%lx, for 0x%I64x", Line.Address, dwDisplacement, dwAddr);
+        } else {
+            DWORD dwStartDisplacement = -1;
+            IMAGEHLP_LINE64 Start;
+            ZeroMemory(&Start, sizeof Start);
+            Start.SizeOfStruct = sizeof Start;
+            ok = SymGetLineFromAddr64(hProcess, Line.Address, &dwStartDisplacement, &Start) &&
+                 Start.LineNumber == dwLineNumber && Start.Address == Line.Address &&
+                 dwStartDisplacement == 0;
+            test_line(ok, "SymGetLineFromAddr64(&%s) starts the line", szSymbolName);
+        }
+        test_line(Line.Key == NULL, "SymGetLineFromAddr64(&%s).Key (%p)", szSymbolName, Line.Key);
+
+        // Test SymGetLineFromAddrW64
+        DWORD dwDisplacementW = -1;
+        IMAGEHLP_LINEW64 LineW;
+        memset(&LineW, 0xcc, sizeof LineW);
+        LineW.SizeOfStruct = sizeof LineW;
+        ok = SymGetLineFromAddrW64(hProcess, dwAddr, &dwDisplacementW, &LineW);
+        test_line(ok, "SymGetLineFromAddrW64(&%s)", szSymbolName);
+        if (ok) {
+            char szFileNameA[1024] = "";
+            WideCharToMultiByte(CP_ACP, 0, LineW.FileName, -1, szFileNameA, sizeof szFileNameA,
+                                NULL, NULL);
+            ok = strcmp(szFileNameA, Line.FileName) == 0 && LineW.LineNumber == Line.LineNumber &&
+                 LineW.Address == Line.Address && LineW.Key == Line.Key &&
+                 dwDisplacementW == dwDisplacement;
+            test_line(ok, "SymGetLineFromAddrW64(&%s) matches SymGetLineFromAddr64", szSymbolName);
         }
     }
 }

@@ -775,19 +775,15 @@ find_line(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_line_info *info)
 
         Dwarf_Unsigned fileno = span->file;
         Dwarf_Unsigned lineno = span->line;
-        Dwarf_Addr low = span->low;
 
         // Code inlined into a function is where the function calls it.  A
         // function may have no DIE (e.g., Clang's -gline-tables-only emits
         // none for those nothing was inlined into), but the line is still
         // there.
         func_info func;
-        if (search_func_in_cu(dbg, cu, addr, func)) {
-            low = func.low;
-            if (func.has_call) {
-                fileno = func.call_file;
-                lineno = func.call_line;
-            }
+        if (search_func_in_cu(dbg, cu, addr, func) && func.has_call) {
+            fileno = func.call_file;
+            lineno = func.call_line;
         }
 
         // Line 0 is code that no source line accounts for
@@ -805,7 +801,7 @@ find_line(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_line_info *info)
         MultiByteToWideChar(CP_ACP, 0, filename->c_str(), -1, &info->filename[0], len);
         info->filename.resize(len - 1);
         info->line = lineno;
-        info->offset_addr = addr - low;
+        info->offset_addr = addr - span->low;
         return true;
     });
 }
