@@ -79,6 +79,7 @@
 #include <dbghelp.h> // declarations only
 
 #include "resource.h" // drmingw's
+#include "package_version.h"
 #include "minidump_check.h"
 
 
@@ -776,6 +777,14 @@ testMenus(DWORD dwDrMingwProcessId,
     HWND hAbout = waitForWindow(dwDrMingwProcessId, L"#32770", L"About");
     test_line(hAbout != NULL, "about dialog");
     if (hAbout) {
+        std::wstring about = getWindowText(GetDlgItem(hAbout, IDC_ABOUT_TEXT));
+        ok = about.find(L" version " L"" PACKAGE_VERSION) != std::wstring::npos &&
+             about.find(L"Copyright ") != std::wstring::npos;
+        test_line(ok, "about dialog's version and copyright");
+        if (!ok) {
+            test_diagnostic("about dialog's text: \"%ls\"", about.c_str());
+        }
+
         unsigned attempts = 0;
         ok = dismissDialog(hAbout, IDOK, &attempts);
         test_line(ok, "about dialog dismissed (%u attempts)", attempts);

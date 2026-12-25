@@ -30,6 +30,7 @@
 #include "debugger.h"
 #include "resource.h"
 #include "dialog.h"
+#include "version.h"
 
 static HINSTANCE g_hInstance = NULL;
 
@@ -201,6 +202,13 @@ AboutDlgProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     switch (Message) {
     case WM_INITDIALOG:
+        SetDlgItemTextW(hwnd, IDC_ABOUT_TEXT,
+                        L"A JIT debugger that collects debugging information about unhandled "
+                        L"exceptions.\r\n"
+                        L"\r\n"
+                        L"" VER_PRODUCTNAME_STR L" version " VER_PRODUCTVERSION_STR L"\r\n"
+                        L"\r\n"
+                        L"" VER_LEGALCOPYRIGHT_STR);
         return TRUE;
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
