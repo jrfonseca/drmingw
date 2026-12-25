@@ -201,7 +201,8 @@ EnumWindowCallback(HWND hWnd, LPARAM lParam)
 
             fwprintf(stderr, L"catchsegv: error: message dialog detected (%ls)\n", szWindowText);
 
-            g_TimerIgnore = TRUE;
+            // Report it only once
+            g_ModalDialogIgnore = TRUE;
 
             assert(dwThreadId != 0);
 
@@ -233,10 +234,10 @@ TimeOutCallback(PVOID lpParam, BOOLEAN TimerOrWaitFired)
 
     if (!g_ModalDialogIgnore) {
         EnumWindows(EnumWindowCallback, (LPARAM)dwProcessId);
-    }
-
-    if (g_TimerIgnore) {
-        return;
+        if (g_ModalDialogIgnore) {
+            // Dialog detected
+            return;
+        }
     }
 
     if (!g_TimeOut) {

@@ -48,7 +48,10 @@ DebugMainLoop(void);
 typedef BOOL (*PendingProcessesCallback)(void);
 EXTERN_C void
 DebugSetPendingProcessesCallback(PendingProcessesCallback cb);
-EXTERN_C BOOL
+
+// Have DebugMainLoop dump the given thread's stack, and exit.  Can be called
+// from any thread, and returns immediately.
+EXTERN_C void
 TrapThread(DWORD dwProcessId, DWORD dwThreadId);
 
 // Whether the debugger is busy dumping stacks or writing minidumps

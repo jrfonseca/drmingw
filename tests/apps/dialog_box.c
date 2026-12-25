@@ -64,4 +64,5 @@ WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdS
 
 
 // CHECK_STDERR: /^catchsegv: error: message dialog detected (.*)$/
+// CHECK_STDERR: /^AddrPC +Params$/
 // CHECK_EXIT_CODE: 3

@@ -875,27 +875,44 @@ DebugReleaseProcess(void)
 }
 
 
-// Trap a particular thread
-BOOL
+/*
+ * Request to trap a thread, from any thread to the one running DebugMainLoop,
+ * as only the latter can use g_Processes and DbgHelp.
+ */
+static struct {
+    DWORD dwProcessId;
+    DWORD dwThreadId;
+} g_Trap;
+static volatile LONG g_lTrapRequested = 0;
+
+void
 TrapThread(DWORD dwProcessId, DWORD dwThreadId)
 {
-    PPROCESS_INFO pProcessInfo;
-    PTHREAD_INFO pThreadInfo;
-    HANDLE hProcess;
-    HANDLE hThread;
+    g_Trap.dwProcessId = dwProcessId;
+    g_Trap.dwThreadId = dwThreadId;
+    InterlockedExchange(&g_lTrapRequested, 1);
+}
 
-    /* FIXME: synchronize access to globals */
+// Dump the requested thread and exit.  Returns if the process has exited
+// meanwhile, or, after terminating it, if the thread can't be dumped.
+static void
+handleTrap(BOOL *pfTerminating)
+{
+    DWORD dwProcessId = g_Trap.dwProcessId;
+    DWORD dwThreadId = g_Trap.dwThreadId;
 
-    pProcessInfo = &g_Processes[dwProcessId];
-    hProcess = pProcessInfo->hProcess;
-    assert(hProcess);
+    auto itProcess = g_Processes.find(dwProcessId);
+    if (itProcess == g_Processes.end()) {
+        return;
+    }
+    PPROCESS_INFO pProcessInfo = &itProcess->second;
+    HANDLE hProcess = pProcessInfo->hProcess;
 
-    pThreadInfo = &pProcessInfo->Threads[dwThreadId];
-    hThread = pThreadInfo->hThread;
-    assert(hThread);
-
-    DWORD dwRet = SuspendThread(hThread);
-    if (dwRet != (DWORD)-1) {
+    auto itThread = pProcessInfo->Threads.find(dwThreadId);
+    if (itThread != pProcessInfo->Threads.end() &&
+        SuspendThread(itThread->second.hThread) != (DWORD)-1) {
+        BusyGuard busyGuard;
+        HANDLE hThread = itThread->second.hThread;
         CONTEXT Context;
         if (getThreadContext(hProcess, hThread, &Context)) {
             dumpThreadHeader(pProcessInfo, dwThreadId, hThread);
@@ -904,14 +921,11 @@ TrapThread(DWORD dwProcessId, DWORD dwThreadId)
         dumpStackModules(hProcess);
         writeDump(dwProcessId, pProcessInfo, nullptr);
 
-        // TODO: Flag fTerminating
-
         exit(3);
     }
 
+    *pfTerminating = TRUE;
     TerminateProcess(hProcess, 3);
-
-    return TRUE;
 }
 
 // Abnormal termination can yield all sort of exit codes:
@@ -952,17 +966,20 @@ DebugMainLoop(void)
         PPROCESS_INFO pProcessInfo;
         PTHREAD_INFO pThreadInfo;
 
-        // Wait for a debugging event to occur.  Once every known debuggee
-        // exited, only wait briefly, as long as other processes are pending.
-        DWORD dwTimeout = INFINITE;
-        if (fDraining) {
-            if (!g_pfnPendingProcesses()) {
-                break;
-            }
-            dwTimeout = 100;
+        if (InterlockedExchange(&g_lTrapRequested, 0)) {
+            handleTrap(&fTerminating);
         }
-        if (!WaitForDebugEvent(&DebugEvent, dwTimeout)) {
-            if (fDraining && GetLastError() == ERROR_SEM_TIMEOUT) {
+
+        // Once every known debuggee exited, only wait as long as other
+        // processes are pending.
+        if (fDraining && !g_pfnPendingProcesses()) {
+            break;
+        }
+
+        // Wait for a debugging event to occur, but only briefly, to notice
+        // trap requests and pending processes that exited.
+        if (!WaitForDebugEvent(&DebugEvent, 100)) {
+            if (GetLastError() == ERROR_SEM_TIMEOUT) {
                 continue;
             }
 
