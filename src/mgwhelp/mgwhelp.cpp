@@ -97,8 +97,7 @@ struct mgwhelp_module {
     DWORD64 image_base_vma;
     DWORD SizeOfImage;
 
-    // Loaded at a base DbgHelp chose, where the process' memory doesn't hold
-    // the module
+    // Loaded at a base where the process' memory doesn't hold the module
     bool Unmapped;
 
     dwarf_module dwarf;
@@ -618,18 +617,22 @@ MgwSymSetOptions(DWORD SymOptions)
 }
 
 
-// Without a base, DbgHelp picks one, which SymLoadModuleEx returns
 static void
 mgwhelp_module_loaded(HANDLE hProcess, HANDLE hFile, PCWSTR ImageName, DWORD64 BaseOfDll,
                       DWORD64 dwRet)
 {
-    if (BaseOfDll) {
-        mgwhelp_module_lookup(hProcess, hFile, ImageName, BaseOfDll);
-    } else if (dwRet) {
-        struct mgwhelp_module *module = mgwhelp_module_lookup(hProcess, hFile, ImageName, dwRet);
-        if (module) {
-            module->Unmapped = true;
-        }
+    // Without a base, DbgHelp picks one, which SymLoadModuleEx returns
+    DWORD64 Base = BaseOfDll ? BaseOfDll : dwRet;
+    if (!Base) {
+        return;
+    }
+
+    // Before mapping the file, which might land there
+    bool Unmapped = !BaseOfDll || GetModuleBase(hProcess, Base) != Base;
+
+    struct mgwhelp_module *module = mgwhelp_module_lookup(hProcess, hFile, ImageName, Base);
+    if (module && Unmapped) {
+        module->Unmapped = true;
     }
 }
 

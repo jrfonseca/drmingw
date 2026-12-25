@@ -413,6 +413,70 @@ __asm__(
     ".text\n");
 
 
+// Look up foo() in a copy of this executable, loaded at a base where the
+// process' memory doesn't hold it.  A base of zero has DbgHelp choose one.
+static void
+checkUnmapped(HANDLE hProcess, const char *szSelf, const char *szCopy, DWORD64 BaseOfDll)
+{
+    DWORD64 dwBase = SymLoadModuleEx(hProcess, NULL, szCopy, NULL, BaseOfDll, 0, NULL, 0);
+    bool ok = BaseOfDll ? dwBase == BaseOfDll : dwBase != 0;
+    test_line(ok, "SymLoadModuleEx(\"%s\", 0x%I64x) = 0x%I64x", szCopy, BaseOfDll, dwBase);
+    if (!ok) {
+        test_diagnostic_last_error();
+        return;
+    }
+
+    DWORD64 dwAddr = dwBase + (DWORD64)(UINT_PTR)&foo - getModuleBase((PVOID)&foo);
+
+    struct {
+        SYMBOL_INFO Symbol;
+        CHAR Name[256];
+    } s;
+    memset(&s, 0, sizeof s);
+    s.Symbol.SizeOfStruct = sizeof s.Symbol;
+    s.Symbol.MaxNameLen = sizeof s.Name;
+    DWORD64 Displacement = -1;
+    ok = SymFromAddr(hProcess, dwAddr, &Displacement, &s.Symbol);
+    test_line(ok, "SymFromAddr(unmapped foo)");
+    if (ok) {
+        // The stripped builds' COFF symbols have the parameters
+        test_line(strncmp(s.Symbol.Name, "foo", 3) == 0 && Displacement == 0 &&
+                      s.Symbol.ModBase == dwBase && s.Symbol.Address == dwAddr,
+                  "SymFromAddr(unmapped foo) = \"%s\"+0x%I64x at 0x%I64x of 0x%I64x",
+                  s.Symbol.Name, Displacement, s.Symbol.Address, s.Symbol.ModBase);
+    }
+
+    if (!g_bStripped) {
+        DWORD dwDisplacement = -1;
+        IMAGEHLP_LINE64 Line;
+        ZeroMemory(&Line, sizeof Line);
+        Line.SizeOfStruct = sizeof Line;
+        ok = SymGetLineFromAddr64(hProcess, dwAddr, &dwDisplacement, &Line);
+        test_line(ok && Line.LineNumber == foo_line && comparePath(Line.FileName, __FILE__) &&
+                      Line.Address == dwAddr,
+                  "SymGetLineFromAddr64(unmapped foo)");
+    }
+
+    test_line(SymUnloadModule64(hProcess, dwBase), "SymUnloadModule64(0x%I64x)", dwBase);
+    test_line(canOverwrite(szSelf, szCopy), "module file released by SymUnloadModule64");
+}
+
+
+// A base in the middle of a large free region, away from where the system puts
+// new allocations
+static DWORD64
+findFreeBase(void)
+{
+    const SIZE_T size = 256 << 20;
+    PVOID p = VirtualAlloc(NULL, size, MEM_RESERVE, PAGE_NOACCESS);
+    if (!p) {
+        return 0;
+    }
+    VirtualFree(p, 0, MEM_RELEASE);
+    return (DWORD64)(UINT_PTR)p + size / 2;
+}
+
+
 #define LINE_BARRIER rand();
 
 
@@ -573,6 +637,13 @@ main(int argc, char **argv)
             VirtualFree(pBase2, 0, MEM_RELEASE);
         }
 
+        DWORD64 dwFreeBase = findFreeBase();
+        test_line(dwFreeBase != 0, "findFreeBase()");
+        // The split builds' debug files aren't next to the copy
+        if (pNtHeaders->FileHeader.NumberOfSymbols) {
+            checkUnmapped(hProcess, szSelf, szCopy, dwFreeBase);
+        }
+
         // Or once cleaned up
         bLoaded = loadCopy(hProcess, szCopy, pBase);
 
@@ -586,6 +657,15 @@ main(int argc, char **argv)
             test_line(canOverwrite(szSelf, szCopy), "module file released by SymCleanup");
         }
         VirtualFree(pBase, 0, MEM_RELEASE);
+
+        // DbgHelp chooses the image's preferred base, which mustn't be taken
+        // by this executable's own module
+        if (pNtHeaders->FileHeader.NumberOfSymbols) {
+            ok = SymInitialize(hProcess, "", FALSE);
+            test_line(ok, "SymInitialize()");
+            checkUnmapped(hProcess, szSelf, szCopy, 0);
+            SymCleanup(hProcess);
+        }
     }
 
     DeleteFileA(szCopy);
