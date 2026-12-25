@@ -16,6 +16,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
+#include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #include <algorithm>
@@ -26,7 +28,6 @@
 #include <richedit.h>
 
 #include "debugger.h"
-#include "errmsg.h"
 #include "resource.h"
 #include "dialog.h"
 
@@ -456,10 +457,8 @@ createDialog(void)
     WndClass.lpszClassName = L"DrMingw";
     WndClass.hIconSm = LoadIcon(g_hInstance, MAKEINTRESOURCE(IDI_MAINICON));
 
-    if (!RegisterClassExW(&WndClass)) {
-        ErrorMessageBox(L"RegisterClassEx: %ls", LastErrorMessage());
-        exit(EXIT_FAILURE);
-    }
+    [[maybe_unused]] ATOM atom = RegisterClassExW(&WndClass);
+    assert(atom);
 
     WNDCLASSEXW StatusClass;
     ZeroMemory(&StatusClass, sizeof StatusClass);
@@ -469,19 +468,13 @@ createDialog(void)
     StatusClass.hInstance = g_hInstance;
     StatusClass.hCursor = LoadCursor(NULL, IDC_ARROW);
     StatusClass.lpszClassName = L"DrMingwStatus";
-    if (!RegisterClassExW(&StatusClass)) {
-        ErrorMessageBox(L"RegisterClassEx: %ls", LastErrorMessage());
-        exit(EXIT_FAILURE);
-    }
+    [[maybe_unused]] ATOM statusAtom = RegisterClassExW(&StatusClass);
+    assert(statusAtom);
 
     g_hWnd = CreateWindowExW(WS_EX_CLIENTEDGE, WndClass.lpszClassName, L"Dr. Mingw",
                               WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
                               CW_USEDEFAULT, NULL, NULL, g_hInstance, NULL);
-
-    if (g_hWnd == NULL) {
-        ErrorMessageBox(L"CreateWindowEx: %ls", LastErrorMessage());
-        exit(EXIT_FAILURE);
-    }
+    assert(g_hWnd);
 
     ShowWindow(g_hWnd,
                (startinfo.dwFlags & STARTF_USESHOWWINDOW) ? startinfo.wShowWindow : SW_SHOWDEFAULT);

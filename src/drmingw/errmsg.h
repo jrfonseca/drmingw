@@ -50,11 +50,3 @@ FormatErrorMessage(DWORD dwMessageId)
 }
 
 #define LastErrorMessage() FormatErrorMessage(GetLastError())
-
-#define WIDE2(x) L##x
-#define WIDE1(x) WIDE2(x)
-#define WFILE WIDE1(__FILE__)
-
-void
-_ErrorMessageBox(LPCWSTR lpszFile, DWORD dwLine, LPCWSTR lpszFormat, ...);
-#define ErrorMessageBox(e, args...) _ErrorMessageBox(WFILE, __LINE__, e, ##args)
