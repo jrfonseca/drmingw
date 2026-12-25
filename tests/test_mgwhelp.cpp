@@ -425,22 +425,6 @@ checkUnDecorate(const char *szDecoratedName, DWORD Flags, const char *szExpected
 }
 
 
-// A name libiberty can't demangle yet: pass while the result isn't szWanted,
-// what LLVM's demangler gives, so the check turns into checkUnDecorate's once
-// it does.
-static void
-checkUnDecorateFails(const char *szDecoratedName, DWORD Flags, const char *szWanted)
-{
-    char szName[256] = "";
-    DWORD dwRet = UnDecorateSymbolName(szDecoratedName, szName, sizeof szName, Flags);
-    bool ok = !(dwRet == strlen(szWanted) && strcmp(szName, szWanted) == 0);
-    test_line(ok, "UnDecorateSymbolName(\"%s\", 0x%lx) still fails", szDecoratedName, Flags);
-    if (!ok) {
-        test_diagnostic("now \"%s\": use checkUnDecorate", szName);
-    }
-}
-
-
 // Load a module through the ANSI entry point.
 static void
 loadModule(HANDLE hProcess, HMODULE hModule)
@@ -756,23 +740,25 @@ main(int argc, char **argv)
                         "auto getset<to_base<int>::get::{lambda(auto:1 const&)#1}>"
                         "(to_base<int>::get::{lambda(auto:1 const&)#1} const&)");
 
-        // Clang's manglings libiberty doesn't handle yet.  The declaration of
-        // the template parameter an argument binds to, from
-        // template <class T, enable_if_t<..., int> = 0> void f(T), as in
-        // libc++'s std::sort
-        checkUnDecorateFails("_Z1fIiTnNSt9enable_ifIXsr3stdE13is_integral_vIT_EEiE4typeELi0EEvS1_",
-                             UNDNAME_COMPLETE, "void f<int, 0>(int)");
+        // Clang's manglings libiberty doesn't handle, but LLVM's demangler
+        // does.  The declaration of the template parameter an argument binds
+        // to, from template <class T, enable_if_t<..., int> = 0> void f(T), as
+        // in libc++'s std::sort
+        checkUnDecorate("_Z1fIiTnNSt9enable_ifIXsr3stdE13is_integral_vIT_EEiE4typeELi0EEvS1_",
+                        UNDNAME_COMPLETE, "void f<int, 0>(int)");
+        checkUnDecorate("_Z1fIiTnNSt9enable_ifIXsr3stdE13is_integral_vIT_EEiE4typeELi0EEvS1_",
+                        UNDNAME_NAME_ONLY, "f<int, 0>");
         // A parameter constrained by a concept
-        checkUnDecorateFails("_ZNSt3__131__from_chars_floating_point_infITkNS_14floating_pointEdEENS_19__from_chars_resultIT_EEPKcS5_S5_b",
-                             UNDNAME_COMPLETE,
-                             "std::__1::__from_chars_result<double> "
-                             "std::__1::__from_chars_floating_point_inf<double>"
-                             "(char const*, char const*, char const*, bool)");
+        checkUnDecorate("_ZNSt3__131__from_chars_floating_point_infITkNS_14floating_pointEdEENS_19__from_chars_resultIT_EEPKcS5_S5_b",
+                        UNDNAME_COMPLETE,
+                        "std::__1::__from_chars_result<double> "
+                        "std::__1::__from_chars_floating_point_inf<double>"
+                        "(char const*, char const*, char const*, bool)");
         // A constructor template with an ABI tag
-        checkUnDecorateFails("_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEC2B8ne210106ILi0EEEPKc",
-                             UNDNAME_COMPLETE,
-                             "std::__1::basic_string<char, std::__1::char_traits<char>, "
-                             "std::__1::allocator<char>>::basic_string[abi:ne210106]<0>(char const*)");
+        checkUnDecorate("_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEC2B8ne210106ILi0EEEPKc",
+                        UNDNAME_COMPLETE,
+                        "std::__1::basic_string<char, std::__1::char_traits<char>, "
+                        "std::__1::allocator<char>>::basic_string[abi:ne210106]<0>(char const*)");
 
         // Modules release their file once unloaded
         PVOID pBase = VirtualAlloc(NULL, pNtHeaders->OptionalHeader.SizeOfImage, MEM_RESERVE,

@@ -31,6 +31,7 @@ target_link_libraries (mgwhelp PRIVATE
     common
     dwarf
     libiberty
+    llvm_demangle
     dbghelp
 )
 

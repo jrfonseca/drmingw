@@ -44,6 +44,7 @@
 #include "wine.h"
 
 #include "demangle.h"
+#include "llvm/Demangle/Demangle.h"
 
 
 static std::wstring
@@ -747,6 +748,12 @@ is_itanium_mangled(const char *name)
 }
 
 
+// Longest name to demangle with LLVM's demangler, which recurses without limit,
+// and would overflow the stack with a long enough malformed name.  Names over
+// 1200 characters are rare.
+#define MAX_LLVM_MANGLED_LEN 2048
+
+
 static char *
 demangle(const char *mangled, DWORD Flags)
 {
@@ -765,7 +772,18 @@ demangle(const char *mangled, DWORD Flags)
         options &= ~DMGL_PARAMS;
     }
 
-    return cplus_demangle_v3(mangled, options);
+    char *demangled = cplus_demangle_v3(mangled, options);
+    if (demangled) {
+        return demangled;
+    }
+
+    // Each demangler rejects names the other handles: libiberty's, some that
+    // only Clang emits.
+    size_t len = strlen(mangled);
+    if (len > MAX_LLVM_MANGLED_LEN) {
+        return NULL;
+    }
+    return llvm::itaniumDemangle(std::string_view(mangled, len), (options & DMGL_PARAMS) != 0);
 }
 
 
