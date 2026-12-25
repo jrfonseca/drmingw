@@ -29,7 +29,8 @@ As this changes the machine-wide AeDebug registry key, it only runs under Wine
 (which is assumed to use a dedicated prefix) or in CI (where the machine is
 thrown away), and is skipped otherwise.  The original AeDebug values are
 restored afterwards regardless, within --timeout, after which CTest kills the
-test.
+test.  If drmingw is already the debugger, as a run killed earlier leaves it,
+Wine's default is restored instead.
 
 This script runs natively, while the Windows executables it spawns
 (drmingw.exe, reg.exe and test_drmingw.exe) are run through the given emulator (e.g., Wine) when
@@ -61,6 +62,8 @@ EXIT_SKIP = 77
 AEDEBUG_KEY = r'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug'
 
 VALUE_NAMES = ('Debugger', 'Auto')
+
+WINE_DEBUGGER = 'winedbg --auto %ld %ld'
 
 # The JIT_DEBUG_INFO argument is left out under Wine, which doesn't pass it.
 DEBUGGER_RE = re.compile(r'^"(?P<path>[^"]+)" -p %ld -e %ld(?P<jdinfo> -j %p)?(?P<options>.*)$')
@@ -166,11 +169,18 @@ class Tester:
         errors = [line for line in result.stderr.splitlines() if line.startswith('drmingw:')]
         self.ok(not errors, '%s reports no errors (got %r)' % (description, errors))
 
+    @staticmethod
+    def matchDrMingw(debugger):
+        mo = DEBUGGER_RE.match(debugger or '')
+        if mo is None or ntpath.basename(mo.group('path')).lower() != 'drmingw.exe':
+            return None
+        return mo
+
     def checkInstalled(self, options, description):
         for view in self.views:
             debugger = self.regQuery('Debugger', view)
-            mo = DEBUGGER_RE.match(debugger or '')
-            self.ok(mo is not None and ntpath.basename(mo.group('path')).lower() == 'drmingw.exe'
+            mo = self.matchDrMingw(debugger)
+            self.ok(mo is not None
                     and bool(mo.group('jdinfo')) == (not self.wine)
                     and mo.group('options') == options,
                     '%s sets Debugger %s (got %r)' % (description, view, debugger))
@@ -233,6 +243,11 @@ class Tester:
     def runTests(self):
         saved = self.save()
         self.diagnostic('saved %r' % saved)
+        for view in self.views:
+            if self.matchDrMingw(saved[('Debugger', view)]):
+                self.diagnostic('drmingw is already the debugger %s, left by an earlier run' % view)
+                if self.wine:
+                    saved[('Debugger', view)] = WINE_DEBUGGER
         if self.timeout:
             self.deadline = time.monotonic() + self.timeout - RESTORE_TIME
         try:
