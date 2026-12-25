@@ -121,7 +121,7 @@ systemd-run --user --scope -p MemoryMax=20G -p MemorySwapMax=0 --setenv=ASAN_OPT
 - **Memory:** each ASan process takes about 4.2 GB under Wine, and the JIT tests run two or three at once, so run one test at a time, inside a memory cap so that an overshoot kills only the tests. On 2026-12-13, `-j8` used up the machine's 31 GB, and the out-of-memory killer brought down the desktop session; `-j3` went past 20 GB.
 - **`handle_segv=0`:** otherwise ASan, rather than exchndl or the debugger, handles the test helpers' deliberate crashes. ASan still reports memory errors.
 - **`WINEDEBUG=-all`:** with `ci/setenv.sh`'s default `+debugstr`, ASan binaries overflow the stack at startup.
-- **Linked with ASan:** test programs that link an instrumented static library (`test_common`), or that `LoadLibrary` an instrumented DLL (`test_exchndl_dynamic_*`). Loading the ASan runtime after startup drops the unhandled exception filter the program set before.
+- **Linked with ASan:** test programs that link an instrumented static library (`test_debugger`), or that `LoadLibrary` an instrumented DLL (`test_exchndl_dynamic_*`). Loading the ASan runtime after startup drops the unhandled exception filter the program set before.
 
 ### Test apps (integration tests)
 

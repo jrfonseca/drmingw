@@ -18,14 +18,14 @@
 
 
 /*
- * Unit tests of the common library (src/common), for code which the end-to-end
+ * Unit tests of the debugger library (src/debugger), for code which the end-to-end
  * tests can't easily reach:
  *
- *   test_common.exe
+ *   test_debugger.exe
  *
  * It runs itself as the debuggee, with:
  *
- *   test_common.exe --child
+ *   test_debugger.exe --child
  */
 
 

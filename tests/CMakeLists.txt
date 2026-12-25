@@ -5,32 +5,32 @@ set (TEST_TIMEOUT 300)
 
 
 #
-# test_common
+# test_debugger
 #
 
-add_executable (test_common
-    test_common.cpp
+add_executable (test_debugger
+    test_debugger.cpp
 )
-target_include_directories (test_common PRIVATE
+target_include_directories (test_debugger PRIVATE
     ${CMAKE_SOURCE_DIR}/src/common
 )
-target_link_libraries (test_common
+target_link_libraries (test_debugger
     debugger
     common
     mgwhelp_implib
     shell32
 )
-# The common library is instrumented for coverage, so must link its runtime
+# The libraries are instrumented for coverage, so must link its runtime
 if (ENABLE_COVERAGE)
-    target_link_options (test_common PRIVATE --coverage)
+    target_link_options (test_debugger PRIVATE --coverage)
 endif ()
 if (ENABLE_ASAN)
-    target_link_options (test_common PRIVATE -fsanitize=address)
+    target_link_options (test_debugger PRIVATE -fsanitize=address)
 endif ()
-add_dependencies (check test_common)
+add_dependencies (check test_debugger)
 add_test (
-    NAME test_common
-    COMMAND test_common
+    NAME test_debugger
+    COMMAND test_debugger
 )
 
 
