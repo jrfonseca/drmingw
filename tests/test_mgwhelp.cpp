@@ -24,6 +24,8 @@
 #include <assert.h>
 #include <stdlib.h>
 
+#include <vector>
+
 #include <windows.h>
 #include <dbghelp.h>
 #include <shlwapi.h>
@@ -579,23 +581,23 @@ checkUnmapped(HANDLE hProcess,
 
     DWORD64 dwAddr = dwBase + (DWORD64)(UINT_PTR)&foo - getModuleBase((PVOID)&foo);
 
-    struct {
-        SYMBOL_INFO Symbol;
-        CHAR Name[256];
-    } s;
-    memset(&s, 0, sizeof s);
-    s.Symbol.SizeOfStruct = sizeof s.Symbol;
-    s.Symbol.MaxNameLen = sizeof s.Name;
+    // On the heap, as GCC otherwise assumes that Name has a single character
+    // when optimizing
+    const ULONG nMaxNameLen = 256;
+    std::vector<char> buffer(sizeof(SYMBOL_INFO) + nMaxNameLen);
+    PSYMBOL_INFO pSymbol = (PSYMBOL_INFO)buffer.data();
+    pSymbol->SizeOfStruct = sizeof *pSymbol;
+    pSymbol->MaxNameLen = nMaxNameLen;
     DWORD64 Displacement = -1;
-    ok = SymFromAddr(hProcess, dwAddr, &Displacement, &s.Symbol);
+    ok = SymFromAddr(hProcess, dwAddr, &Displacement, pSymbol);
     test_line(ok, "SymFromAddr(unmapped foo)");
     if (ok) {
         // The stripped builds' COFF symbols have the parameters
-        test_line(strncmp(s.Symbol.Name, "foo", 3) == 0 && Displacement == 0 &&
-                      s.Symbol.ModBase == dwBase && s.Symbol.Address == dwAddr,
+        test_line(strncmp(pSymbol->Name, "foo", 3) == 0 && Displacement == 0 &&
+                      pSymbol->ModBase == dwBase && pSymbol->Address == dwAddr,
                   "SymFromAddr(unmapped foo) = \"%s\"+0x%I64x at 0x%I64x of 0x%I64x",
-                  s.Symbol.Name, Displacement, s.Symbol.Address, s.Symbol.ModBase);
-        checkOldSym(hProcess, dwAddr, &s.Symbol, Displacement);
+                  pSymbol->Name, Displacement, pSymbol->Address, pSymbol->ModBase);
+        checkOldSym(hProcess, dwAddr, pSymbol, Displacement);
     }
 
     if (!g_bStripped) {
