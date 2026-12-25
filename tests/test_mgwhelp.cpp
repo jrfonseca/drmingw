@@ -56,6 +56,7 @@ g_bStripped = FALSE;
 typedef BOOL (WINAPI *PFN_SYMGETSYMFROMADDR)(HANDLE, DWORD_PTR, PDWORD_PTR, PIMAGEHLP_SYMBOL);
 typedef BOOL (WINAPI *PFN_SYMGETLINEFROMADDR)(HANDLE, DWORD_PTR, PDWORD, PIMAGEHLP_LINE);
 typedef DWORD_PTR (WINAPI *PFN_SYMLOADMODULE)(HANDLE, HANDLE, PCSTR, PCSTR, DWORD_PTR, DWORD);
+typedef BOOL (WINAPI *PFN_SYMUNLOADMODULE)(HANDLE, DWORD_PTR);
 typedef BOOL (WINAPI *PFN_SYMUNDNAME)(PIMAGEHLP_SYMBOL, PSTR, DWORD);
 
 template <typename Pfn>
@@ -611,8 +612,15 @@ checkUnmapped(HANDLE hProcess,
         }
     }
 
-    test_line(SymUnloadModule64(hProcess, dwBase), "SymUnloadModule64(0x%I64x)", dwBase);
-    test_line(canOverwrite(szSelf, szCopy), "module file released by SymUnloadModule64");
+    if (strcmp(szFunction, "SymLoadModule") == 0) {
+        PFN_SYMUNLOADMODULE pfn = getMgwHelpProc<PFN_SYMUNLOADMODULE>("SymUnloadModule");
+        ok = pfn && pfn(hProcess, (DWORD_PTR)dwBase);
+        test_line(ok, "SymUnloadModule(0x%I64x)", dwBase);
+    } else {
+        ok = SymUnloadModule64(hProcess, dwBase);
+        test_line(ok, "SymUnloadModule64(0x%I64x)", dwBase);
+    }
+    test_line(canOverwrite(szSelf, szCopy), "module file released once unloaded");
 }
 
 

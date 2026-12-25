@@ -885,7 +885,7 @@ MgwSymUnloadModule64(HANDLE hProcess, DWORD64 BaseOfDll)
 
 
 BOOL WINAPI
-MgwSymUnloadModule(HANDLE hProcess, DWORD BaseOfDll)
+MgwSymUnloadModule(HANDLE hProcess, DWORD_PTR BaseOfDll)
 {
     mgwhelp_module_unload(hProcess, BaseOfDll);
     return SymUnloadModule(hProcess, BaseOfDll);

@@ -31,7 +31,7 @@ EXTERN_C DWORD WINAPI
 MgwSymSetOptions(DWORD SymOptions);
 
 EXTERN_C BOOL WINAPI
-MgwSymUnloadModule(HANDLE hProcess, DWORD BaseOfDll);
+MgwSymUnloadModule(HANDLE hProcess, DWORD_PTR BaseOfDll);
 
 EXTERN_C BOOL WINAPI
 MgwSymUnloadModule64(HANDLE hProcess, DWORD64 BaseOfDll);
