@@ -37,6 +37,8 @@ extern "C" {
 struct dwarf_symbol_info {
     std::string functionname;
     unsigned int offset_addr;
+    // of the function's range that holds the address
+    unsigned int size;
 };
 
 struct dwarf_line_info {

@@ -875,11 +875,47 @@ MgwSymUnloadModule(HANDLE hProcess, DWORD BaseOfDll)
 // Unicode stubs
 
 
+// From cvconst.h, which MinGW lacks
+enum {
+    SymTagFunction = 5,
+    SymTagPublicSymbol = 10,
+};
+
+
+// Fill in a symbol that DbgHelp didn't find
+static void
+fill_symbol(PSYMBOL_INFOW Symbol,
+            UINT CodePage,
+            const std::string &Name,
+            const struct mgwhelp_module *module,
+            DWORD64 Address,
+            ULONG Size,
+            ULONG Flags,
+            ULONG Tag)
+{
+    char *demangled = nullptr;
+    if (SymGetOptions() & SYMOPT_UNDNAME) {
+        demangled = demangle(Name.c_str(), UNDNAME_NAME_ONLY);
+    }
+    Symbol->NameLen = copy_truncated(Symbol->Name, Symbol->MaxNameLen,
+                                     to_wide(CodePage, demangled ? demangled : Name.c_str()));
+    free(demangled);
+
+    Symbol->TypeIndex = 0;
+    Symbol->Size = Size;
+    Symbol->ModBase = module->Base;
+    Symbol->Flags = Flags;
+    Symbol->Value = 0;
+    Symbol->Address = Address;
+    Symbol->Register = 0;
+    Symbol->Scope = 0;
+    Symbol->Tag = Tag;
+}
+
+
 BOOL WINAPI
 MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL_INFOW Symbol)
 {
-    DWORD dwOptions = SymGetOptions();
-
     // search DWARF symbols first, since we support modules without .debug_aranges
     DWORD64 Offset;
     mgwhelp_module *module = mgwhelp_find_module(hProcess, Address, &Offset);
@@ -887,18 +923,8 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
     if (module && module->dwarf.dbg) {
         struct dwarf_symbol_info info = {};
         if (dwarf_find_symbol(&module->dwarf, Offset, &info)) {
-            const char *name = info.functionname.c_str();
-            if (dwOptions & SYMOPT_UNDNAME) {
-                char *output_buffer = demangle(name, UNDNAME_NAME_ONLY);
-                if (output_buffer) {
-                    name = output_buffer;
-                }
-            }
-            Symbol->NameLen =
-                copy_truncated(Symbol->Name, Symbol->MaxNameLen, to_wide(CP_UTF8, name));
-            if (name != info.functionname.c_str()) {
-                free((void *)name);
-            }
+            fill_symbol(Symbol, CP_UTF8, info.functionname, module, Address - info.offset_addr,
+                        info.size, 0, SymTagFunction);
             if (Displacement) {
                 *Displacement = info.offset_addr;
             }
@@ -906,23 +932,18 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
         }
     }
 
-    if (module && module->lpFileBase) {
-        std::string symbol_name;
-        if (pe_find_symbol(module, Offset, symbol_name, Displacement)) {
-            const char *name = symbol_name.c_str();
-            if (dwOptions & SYMOPT_UNDNAME) {
-                char *output_buffer = demangle(name, UNDNAME_NAME_ONLY);
-                if (output_buffer) {
-                    name = output_buffer;
-                }
-            }
-            Symbol->NameLen =
-                copy_truncated(Symbol->Name, Symbol->MaxNameLen, to_wide(CP_ACP, name));
-            if (name != symbol_name.c_str()) {
-                free((void *)name);
-            }
-            return TRUE;
+    std::string symbol_name;
+    DWORD64 SymbolDisplacement = 0;
+
+    if (module && module->lpFileBase &&
+        pe_find_symbol(module, Offset, symbol_name, &SymbolDisplacement)) {
+        // COFF symbols have no size
+        fill_symbol(Symbol, CP_ACP, symbol_name, module, Address - SymbolDisplacement, 0, 0,
+                    SymTagPublicSymbol);
+        if (Displacement) {
+            *Displacement = SymbolDisplacement;
         }
+        return TRUE;
     }
 
     // DbgHelp reads PDBs, so must come before DLL exports.  Native DbgHelp
@@ -933,31 +954,15 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
         return TRUE;
     }
 
-    if (module && module->lpFileBase) {
-        std::string symbol_name;
-        DWORD64 ExportDisplacement = 0;
-        if (pe_find_export(module, Offset, symbol_name, &ExportDisplacement)) {
-            const char *name = symbol_name.c_str();
-            if (dwOptions & SYMOPT_UNDNAME) {
-                char *output_buffer = demangle(name, UNDNAME_NAME_ONLY);
-                if (output_buffer) {
-                    name = output_buffer;
-                }
-            }
-            Symbol->NameLen =
-                copy_truncated(Symbol->Name, Symbol->MaxNameLen, to_wide(CP_ACP, name));
-            if (name != symbol_name.c_str()) {
-                free((void *)name);
-            }
-            // Let callers tell apart symbols merely derived from DLL exports
-            Symbol->Flags = SYMFLAG_EXPORT;
-            Symbol->ModBase = module->Base;
-            Symbol->Address = Address - ExportDisplacement;
-            if (Displacement) {
-                *Displacement = ExportDisplacement;
-            }
-            return TRUE;
+    if (module && module->lpFileBase &&
+        pe_find_export(module, Offset, symbol_name, &SymbolDisplacement)) {
+        // The flag lets callers tell apart symbols merely derived from DLL exports
+        fill_symbol(Symbol, CP_ACP, symbol_name, module, Address - SymbolDisplacement, 0,
+                    SYMFLAG_EXPORT, SymTagPublicSymbol);
+        if (Displacement) {
+            *Displacement = SymbolDisplacement;
         }
+        return TRUE;
     }
 
     return FALSE;

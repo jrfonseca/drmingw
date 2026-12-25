@@ -527,8 +527,9 @@ file_name(const dwarf_cu &cu, Dwarf_Unsigned fileno)
 
 struct func_info {
     Dwarf_Off die_offset = 0;
-    // start of the function's range that holds the address
+    // the function's range that holds the address
     Dwarf_Addr low = 0;
+    Dwarf_Addr high = 0;
 
     // call site of the outermost inlined function that holds the address
     bool has_call = false;
@@ -675,6 +676,7 @@ search_func_in_cu(Dwarf_Debug dbg, dwarf_cu &cu, Dwarf_Addr addr, func_info &inf
 
     info.die_offset = found->die_offset;
     info.low = found->low;
+    info.high = found->high;
 
     Error error(dbg);
     Die die;
@@ -755,6 +757,7 @@ find_symbol(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_symbol_info *info
         // the PE symbols name it.
         info->functionname = func_name(dbg, func.die_offset);
         info->offset_addr = addr - func.low;
+        info->size = func.high - func.low;
         return true;
     }) && !info->functionname.empty();
 }

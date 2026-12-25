@@ -47,11 +47,26 @@ static BOOL
 g_bStripped = FALSE;
 
 
+// Not in MinGW's headers
+#define SymTagFunction 5
+
+
+static DWORD64
+getModuleBase(PVOID pvAddr)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    return VirtualQuery(pvAddr, &mbi, sizeof mbi) ? (DWORD64)(UINT_PTR)mbi.AllocationBase : 0;
+}
+
+
 static void
 checkSym(HANDLE hProcess,
          PVOID pvSymbol,
          const char *szSymbolName,
-         DWORD64 dwExpectDisplacement)
+         DWORD64 dwExpectDisplacement,
+         ULONG ulExpectFlags = 0,
+         bool bDwarf = false,
+         bool bDbgHelp = false)
 {
     bool ok;
 
@@ -63,7 +78,8 @@ checkSym(HANDLE hProcess,
         SYMBOL_INFO Symbol;
         CHAR Name[256];
     } s;
-    memset(&s, 0, sizeof s);
+    // Fields left unset mustn't go unnoticed
+    memset(&s, 0xcc, sizeof s);
     s.Symbol.SizeOfStruct = sizeof s.Symbol;
     s.Symbol.MaxNameLen = sizeof s.Symbol.Name + sizeof s.Name;
     ok = SymFromAddr(hProcess, dwAddr, &Displacement, &s.Symbol);
@@ -88,6 +104,49 @@ checkSym(HANDLE hProcess,
             test_diagnostic("Displacement = %I64x != %I64x",
                             Displacement, dwExpectDisplacement);
         }
+        DWORD64 dwExpectAddress = dwAddr - dwExpectDisplacement;
+        test_line(s.Symbol.Address == dwExpectAddress,
+                  "SymFromAddr(&%s).Address (0x%I64x, expected 0x%I64x)", szSymbolName,
+                  s.Symbol.Address, dwExpectAddress);
+        // Microsoft's DbgHelp leaves it zero for symbols from DLL exports
+        DWORD64 dwExpectBase = getModuleBase(pvSymbol);
+        test_line(s.Symbol.ModBase == dwExpectBase || (bDbgHelp && s.Symbol.ModBase == 0),
+                  "SymFromAddr(&%s).ModBase (0x%I64x, expected 0x%I64x)", szSymbolName,
+                  s.Symbol.ModBase, dwExpectBase);
+        test_line(s.Symbol.Flags == ulExpectFlags,
+                  "SymFromAddr(&%s).Flags (0x%lx, expected 0x%lx)", szSymbolName,
+                  s.Symbol.Flags, ulExpectFlags);
+        if (bDwarf) {
+            test_line(s.Symbol.Tag == SymTagFunction, "SymFromAddr(&%s).Tag (%lu)", szSymbolName,
+                      s.Symbol.Tag);
+            test_line(s.Symbol.Size > dwExpectDisplacement && s.Symbol.Size < 0x10000,
+                      "SymFromAddr(&%s).Size (0x%lx)", szSymbolName, s.Symbol.Size);
+        }
+
+        // Test SymFromAddrW
+        struct {
+            SYMBOL_INFOW Symbol;
+            WCHAR Name[256];
+        } w;
+        memset(&w, 0xcc, sizeof w);
+        w.Symbol.SizeOfStruct = sizeof w.Symbol;
+        w.Symbol.MaxNameLen = _countof(w.Name);
+        DWORD64 DisplacementW = -1;
+        ok = SymFromAddrW(hProcess, dwAddr, &DisplacementW, &w.Symbol);
+        test_line(ok, "SymFromAddrW(&%s)", szSymbolName);
+        if (!ok) {
+            test_diagnostic_last_error();
+        } else {
+            char szName[256] = "";
+            WideCharToMultiByte(CP_ACP, 0, w.Symbol.Name, -1, szName, sizeof szName, NULL, NULL);
+            ok = strcmp(szName, s.Symbol.Name) == 0 && w.Symbol.NameLen == s.Symbol.NameLen &&
+                 DisplacementW == Displacement && w.Symbol.TypeIndex == s.Symbol.TypeIndex &&
+                 w.Symbol.Size == s.Symbol.Size && w.Symbol.ModBase == s.Symbol.ModBase &&
+                 w.Symbol.Flags == s.Symbol.Flags && w.Symbol.Value == s.Symbol.Value &&
+                 w.Symbol.Address == s.Symbol.Address && w.Symbol.Register == s.Symbol.Register &&
+                 w.Symbol.Scope == s.Symbol.Scope && w.Symbol.Tag == s.Symbol.Tag;
+            test_line(ok, "SymFromAddrW(&%s) matches SymFromAddr", szSymbolName);
+        }
     }
 }
 
@@ -104,7 +163,7 @@ checkSymLine(HANDLE hProcess,
 
     DWORD64 dwAddr = (DWORD64)(UINT_PTR)pvSymbol;
 
-    checkSym(hProcess, pvSymbol, szSymbolName, dwExpectDisplacement);
+    checkSym(hProcess, pvSymbol, szSymbolName, dwExpectDisplacement, 0, !g_bStripped);
 
     if (g_bStripped) {
         // Don't check line nos
@@ -164,7 +223,7 @@ checkExport(HANDLE hProcess,
 {
     HMODULE hModule = GetModuleHandleA(szModuleName);
     const PVOID pvSymbol = (PVOID)GetProcAddress(hModule, szSymbolName);
-    checkSym(hProcess, pvSymbol, szSymbolName, 0);
+    checkSym(hProcess, pvSymbol, szSymbolName, 0, SYMFLAG_EXPORT, false, true);
 }
 
 
@@ -410,14 +469,15 @@ main(int argc, char **argv)
             PBYTE pExport = (PBYTE)GetProcAddress(hExportDll, "test_mgwhelp_export_b");
             test_line(pExport != NULL, "GetProcAddress(\"test_mgwhelp_export_b\")");
             if (pExport) {
-                checkSym(hProcess, pExport + 1, "test_mgwhelp_export_b", 1);
+                checkSym(hProcess, pExport + 1, "test_mgwhelp_export_b", 1, SYMFLAG_EXPORT);
             }
 
             // A C++ export, whose name gets demangled
             pExport = (PBYTE)GetProcAddress(hExportDll, MANGLED_EXPORT_C);
             test_line(pExport != NULL, "GetProcAddress(\"" MANGLED_EXPORT_C "\")");
             if (pExport) {
-                checkSym(hProcess, pExport + 1, "test_mgwhelp_ns::export_c", 1);
+                checkSym(hProcess, pExport + 1, "test_mgwhelp_ns::export_c", 1,
+                         SYMFLAG_EXPORT);
             }
             FreeLibrary(hExportDll);
         }
