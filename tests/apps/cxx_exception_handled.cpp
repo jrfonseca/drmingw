@@ -41,6 +41,4 @@ int main()
     return 1;
 }
 
-// TODO: the actual exit code depends on MinGW x86 vs x64, vs MSVC
-//
 // CHECK_EXIT_CODE: 0

@@ -34,4 +34,7 @@ int main()
     return 0;
 }
 
-// TODO: the actual exit code depends on MinGW x86 vs x64, vs MSVC
+// Depending on the toolchain, the C++ runtime calls std::terminate (see
+// std_terminate.cpp), or the debugger gets the exception, GCC's (0x20474343,
+// which Clang also uses for MinGW) or MSVC's (0xE06D7363)
+// CHECK_EXIT_CODE: 3|0xC0000409|0x20474343|0xE06D7363
