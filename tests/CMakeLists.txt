@@ -584,6 +584,13 @@ if (WINE_NATIVE_DBGHELP AND CMAKE_CROSSCOMPILING_EMULATOR)
     set_tests_properties (${WINDBG_TESTS} PROPERTIES
         ENVIRONMENT_MODIFICATION "WINEDLLOVERRIDES=string_append:\;dbghelp,dbgcore=n"
     )
+    # exchndl.dll writes minidumps from rundll32.exe, which finds Wine's DbgHelp
+    # in System32 first, as it does Windows' own on Windows, and fails to load
+    # it unless builtin DLLs are allowed too.
+    list (FILTER WINDBG_TESTS INCLUDE REGEX "^test_exchndl_")
+    set_tests_properties (${WINDBG_TESTS} PROPERTIES
+        ENVIRONMENT_MODIFICATION "WINEDLLOVERRIDES=string_append:\;dbghelp,dbgcore=n,b"
+    )
 endif ()
 
 
