@@ -1874,6 +1874,7 @@ MgwSymGetLineFromAddrW64(HANDLE hProcess,
             static wchar_t buf[1024];
             Line->FileName = buf;
             wcsncpy(buf, info.filename.c_str(), _countof(buf));
+            buf[_countof(buf) - 1] = L'\0';
             Line->Key = NULL;
             Line->LineNumber = info.line;
             Line->Address = dwAddr - info.offset_addr;

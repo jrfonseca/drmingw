@@ -152,6 +152,7 @@ GetLineFromAddr(HANDLE hProcess,
     assert(lpFileName && lpLineNumber);
 
     wcsncpy(lpFileName, Line.FileName, nSize);
+    lpFileName[nSize - 1] = L'\0';
     *lpLineNumber = Line.LineNumber;
 
     return TRUE;

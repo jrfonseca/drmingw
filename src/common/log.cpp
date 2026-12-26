@@ -79,6 +79,7 @@ lprintf(const wchar_t *format, ...)
     va_start(ap, format);
     retValue = _vsnwprintf(szBuffer, _countof(szBuffer), format, ap);
     va_end(ap);
+    szBuffer[_countof(szBuffer) - 1] = L'\0';
 
     g_Cb(szBuffer);
 

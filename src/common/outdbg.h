@@ -30,6 +30,7 @@ static inline void __attribute__((format(printf, 1, 2))) OutputDebug(const char 
     va_list ap;
     va_start(ap, format);
     _vsnprintf(buf, sizeof(buf), format, ap);
+    buf[sizeof(buf) - 1] = '\0';
     OutputDebugStringA(buf);
     va_end(ap);
 }
