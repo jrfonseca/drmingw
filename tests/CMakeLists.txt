@@ -221,103 +221,56 @@ add_test (
 # https://github.com/jrfonseca/drmingw/issues/42
 #
 
-add_custom_command (
-    OUTPUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
-    COMMAND ${CMAKE_OBJCOPY} --rename-section .debug_aranges=.unused_aranges $<TARGET_FILE:test_mgwhelp> ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
-    WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
-    DEPENDS test_mgwhelp
-    VERBATIM
-)
-add_custom_target (test_mgwhelp_noaranges ALL
-    DEPENDS
-        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
-)
-add_test (
-    NAME test_mgwhelp_noaranges
-    COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
-)
+if (CMAKE_CXX_COMPILER_ID STREQUAL GNU)
+    add_custom_command (
+        OUTPUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
+        COMMAND ${CMAKE_OBJCOPY} --rename-section .debug_aranges=.unused_aranges $<TARGET_FILE:test_mgwhelp> ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
+        WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+        DEPENDS test_mgwhelp
+        VERBATIM
+    )
+    add_custom_target (test_mgwhelp_noaranges ALL
+        DEPENDS
+            ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
+    )
+    add_dependencies (check test_mgwhelp_noaranges)
+    add_test (
+        NAME test_mgwhelp_noaranges
+        COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_noaranges.exe
+    )
+endif ()
 
 
 #
 # test_mgwhelp_zdebug
 #
+# llvm-objcopy can't compress COFF sections.
+#
 
-add_custom_command (
-    OUTPUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.debug
-    COMMAND ${CMAKE_OBJCOPY} --only-keep-debug --compress-debug-sections $<TARGET_FILE:test_mgwhelp> ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.debug
-    DEPENDS test_mgwhelp
-    VERBATIM
-)
-add_custom_command (
-    OUTPUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.exe
-    COMMAND ${CMAKE_OBJCOPY} --strip-all $<TARGET_FILE:test_mgwhelp> --add-gnu-debuglink=test_mgwhelp_zdebug.debug ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.exe
-    WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
-    DEPENDS ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.debug
-    VERBATIM
-)
-add_custom_target (test_mgwhelp_zdebug ALL
-    DEPENDS
-        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.exe
-        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.debug
-)
-add_test (
-    NAME test_mgwhelp_zdebug
-    COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.exe
-)
-
-# XXX: MinGW support for objcopy --compress-debug-sections flag is very flaky,
-# depending on the exact toolchain:
-#
-# - some (e.g, the x86_64-4.9.2-release-win32-seh-rt_v4-rev4 used in Appveyor)
-#   just works
-#
-# - others (e.g the ppa:tobydox/mingw-x-trusty used in Travis) fail when
-#   compressing the debug sections with:
-#
-#     BFD: test_mgwhelp.exe: unable to initialize compress status for section .debug_aranges
-#
-# - others (e.g, Ubuntu 15.10's) appear to work but cause libdwarf to fail with
-#   DW_DLE_ARANGE_OFFSET_BAD
-#
-# See also:
-# - https://bugs.kde.org/show_bug.cgi?id=303877
-# - https://sourceware.org/bugzilla/show_bug.cgi?id=14067
-# - https://bugzilla.redhat.com/show_bug.cgi?id=679777
-#
-if (NOT DEFINED OBJCOPY_VERSION)
-    execute_process (
-        COMMAND ${CMAKE_OBJCOPY} --version
-        OUTPUT_VARIABLE OBJCOPY_VERSION_OUTPUT
-        RESULT_VARIABLE OBJCOPY_VERSION_RESULT
-        OUTPUT_STRIP_TRAILING_WHITESPACE
+if (CMAKE_CXX_COMPILER_ID STREQUAL GNU)
+    add_custom_command (
+        OUTPUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.debug
+        COMMAND ${CMAKE_OBJCOPY} --only-keep-debug --compress-debug-sections $<TARGET_FILE:test_mgwhelp> ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.debug
+        DEPENDS test_mgwhelp
+        VERBATIM
     )
-    if (NOT ${OBJCOPY_VERSION_RESULT} EQUAL 0)
-        message (SEND_ERROR "Command \"${CMAKE_OBJCOPY} --version\" failed")
-    else ()
-        # e.g., "GNU objcopy (GNU Binutils) 2.34"
-        if ("${OBJCOPY_VERSION_OUTPUT}" MATCHES "^GNU objcopy \\([^)]+\\) ([^\n]+)")
-            set (OBJCOPY_VERSION "${CMAKE_MATCH_1}" CACHE STRING "" FORCE)
-            message (STATUS "objcopy version: ${OBJCOPY_VERSION}")
-        elseif ("${OBJCOPY_VERSION_OUTPUT}" MATCHES "^llvm-objcopy, compatible with GNU objcopy")
-            # --compress-debug-sections does not work if LLVM was compiled
-            # without LLVM_ENABLE_ZLIB
-            set (OBJCOPY_VERSION "llvm-objcopy" CACHE STRING "" FORCE)
-            message (STATUS "objcopy version: llvm-objcopy")
-        else ()
-            message (SEND_ERROR "Failed to parse ${CMAKE_OBJCOPY} version")
-        endif ()
-    endif ()
-endif ()
-if (OBJCOPY_VERSION STREQUAL "llvm-objcopy")
-    set_target_properties (test_mgwhelp_zdebug PROPERTIES EXCLUDE_FROM_ALL ON)
-    set_target_properties (test_mgwhelp_noaranges PROPERTIES EXCLUDE_FROM_ALL ON)
-    set_tests_properties (test_mgwhelp_noaranges PROPERTIES DISABLED ON)
-else ()
+    add_custom_command (
+        OUTPUT ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.exe
+        COMMAND ${CMAKE_OBJCOPY} --strip-all $<TARGET_FILE:test_mgwhelp> --add-gnu-debuglink=test_mgwhelp_zdebug.debug ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.exe
+        WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+        DEPENDS ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.debug
+        VERBATIM
+    )
+    add_custom_target (test_mgwhelp_zdebug ALL
+        DEPENDS
+            ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.exe
+            ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.debug
+    )
     add_dependencies (check test_mgwhelp_zdebug)
-    add_dependencies (check test_mgwhelp_noaranges)
-endif ()
-if (OBJCOPY_VERSION STREQUAL "llvm-objcopy" OR OBJCOPY_VERSION VERSION_LESS "2.34")
-    set_tests_properties (test_mgwhelp_zdebug PROPERTIES DISABLED ON)
+    add_test (
+        NAME test_mgwhelp_zdebug
+        COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/test_mgwhelp_zdebug.exe
+    )
 endif ()
 
 
