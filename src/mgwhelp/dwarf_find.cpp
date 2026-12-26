@@ -594,9 +594,18 @@ search_inlined(Dwarf_Debug dbg, Die die, Dwarf_Addr addr, Dwarf_Addr cu_base, fu
     }
 }
 
+static bool
+is_declaration(Dwarf_Debug dbg, Dwarf_Die die)
+{
+    Error error(dbg);
+    Dwarf_Bool present = FALSE;
+    return dwarf_hasattr(die, DW_AT_declaration, &present, error) == DW_DLV_OK && present;
+}
+
 /*
  * Indexes the address ranges of the functions in a compilation unit, searching
  * all DIEs, as functions may be inside namespaces, classes, or other functions.
+ * Function declarations are skipped, as C++ headers' classes have many.
  */
 static void
 index_funcs(Dwarf_Debug dbg, Die die, Dwarf_Addr cu_base, std::vector<dwarf_func> &funcs)
@@ -604,7 +613,12 @@ index_funcs(Dwarf_Debug dbg, Die die, Dwarf_Addr cu_base, std::vector<dwarf_func
     Error error(dbg);
     while (die) {
         Dwarf_Half tag = 0;
-        if (dwarf_tag(die, &tag, error) == DW_DLV_OK && tag == DW_TAG_subprogram) {
+        dwarf_tag(die, &tag, error);
+        if (tag == DW_TAG_subprogram && is_declaration(dbg, die)) {
+            die = next_sibling(dbg, die);
+            continue;
+        }
+        if (tag == DW_TAG_subprogram) {
             std::vector<dwarf_range> ranges;
             Dwarf_Off die_offset = 0;
             if (record_die(dbg, die, cu_base, ranges) &&
