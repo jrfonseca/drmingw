@@ -44,6 +44,9 @@
 #ifndef STATUS_CPP_EH_EXCEPTION
 #define STATUS_CPP_EH_EXCEPTION ((NTSTATUS)0xE06D7363L)
 #endif
+#ifndef STATUS_GCC_THROW
+#define STATUS_GCC_THROW ((NTSTATUS)0x20474343L)
+#endif
 #ifndef STATUS_CLR_EXCEPTION
 #define STATUS_CLR_EXCEPTION ((NTSTATUS)0xE0434f4DL)
 #endif
@@ -703,6 +706,9 @@ getExceptionString(NTSTATUS ExceptionCode)
         return "CLR exception";
     case STATUS_CPP_EH_EXCEPTION: // 0xE06D7363
         return "C++ exception handling exception";
+    case STATUS_GCC_THROW: // 0x20474343
+        // libgcc's unwind-seh.c, and LLVM's libunwind too
+        return "GCC C++ exception";
 
     case EXCEPTION_GUARD_PAGE: // 0x80000001
         return "Guard Page Exception";
