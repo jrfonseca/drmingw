@@ -777,7 +777,7 @@ testMenus(DWORD dwDrMingwProcessId,
     HWND hAbout = waitForWindow(dwDrMingwProcessId, L"#32770", L"About");
     test_line(hAbout != NULL, "about dialog");
     if (hAbout) {
-        std::wstring about = getWindowText(GetDlgItem(hAbout, IDC_ABOUT_TEXT));
+        std::wstring about = waitForText(waitForDlgItem(hAbout, IDC_ABOUT_TEXT), L"Copyright ", 1);
         ok = about.find(L" version " L"" PACKAGE_VERSION) != std::wstring::npos &&
              about.find(L"Copyright ") != std::wstring::npos;
         test_line(ok, "about dialog's version and copyright");
