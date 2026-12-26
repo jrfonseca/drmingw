@@ -18,5 +18,5 @@ $NSIS_SUM = '56581f90db321581c5381193d796fffcf2d24b2f8fed2160a6c6a3baa67f2c4f'
 
 # llvm-mingw for Windows on Arm hosts.  Keep the release in step with
 # ci/dependencies-clang.sh.
-$LLVM_MINGW_ARM64_URL = 'https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-aarch64.zip'
-$LLVM_MINGW_ARM64_SUM = 'cd0f47fbc4ce22b9b584fc57e0b9a0107fca4230c462c26302415834fa880d0a'
+$LLVM_MINGW_ARM64_URL = 'https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-aarch64.zip'
+$LLVM_MINGW_ARM64_SUM = '229e7ee3a76c1a8a1814691508bbd1671976262f7b63b9c260aeac3bad047bc6'
