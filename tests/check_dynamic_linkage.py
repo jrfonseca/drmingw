@@ -121,10 +121,12 @@ dbghelp_exports = {
 	"SymUnloadModule",
 	"SymUnloadModule64",
 	"WinDbgExtensionDllInit",
+}
 
-    # TODO
-    #"MapDebugInformation",
-    #"UnmapDebugInformation",
+# Microsoft's DbgHelp only exports these on 32-bit x86
+dbghelp_exports_i386 = {
+    "MapDebugInformation",
+    "UnmapDebugInformation",
 }
 
 
@@ -137,6 +139,7 @@ class ObjParser:
         self.eof = False
         self.imports = {}
         self.exports = []
+        self.i386 = False
         self.valid = True
 
     def _readline(self):
@@ -155,6 +158,8 @@ class ObjParser:
     def parse(self):
         while not self.eof:
             line = self.consume()
+            if re.search(r'\bfile format \S+-i386$', line):
+                self.i386 = True
             if line.startswith('The Import Tables'):
                 self.parse_imports()
             if line.startswith('Export Address Table'):
@@ -267,13 +272,11 @@ class ObjParser:
             if '@' in symbol:
                 self.error(f'exports mangled {symbol}')
         exports = set([symbol.split('=')[0] for symbol in self.exports])
-        for symbol in dbghelp_exports - exports:
+        expected = dbghelp_exports | dbghelp_exports_i386 if self.i386 else dbghelp_exports
+        for symbol in expected - exports:
             self.error(f'export {symbol} missing')
-        for symbol in exports - dbghelp_exports:
+        for symbol in exports - expected:
             if symbol.startswith('dwarf_'):
-                continue
-            if symbol in ("MapDebugInformation", "UnmapDebugInformation"):
-                # XXX Eliminate this discrepancy between exports
                 continue
             self.error(f'spurious export {symbol}')
 
