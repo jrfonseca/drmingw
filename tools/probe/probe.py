@@ -15,6 +15,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -107,13 +108,18 @@ def run_ours(cfg, path, machine, rvas, sympath):
         chunk = rvas[i:i + CHUNK]
         cmd = [cfg['wine'], cfg['addr2line'][ARCHES[machine]], '-f', '-C', '-e',
                winpath(cfg['wineprefix'], path)] + ['0x%x' % r for r in chunk]
-        t = time.time()
-        try:
-            p = subprocess.run(cmd, env=env, capture_output=True, timeout=TIMEOUT)
-            rc, so, se = p.returncode, p.stdout, p.stderr
-        except subprocess.TimeoutExpired as e:
-            rc, so, se = 'timeout', e.stdout or b'', e.stderr or b''
-        dt = time.time() - t
+        # Not pipes, as the first Wine process starts Wine's services, which
+        # inherit them, and keep them open until the last Wine process exits
+        with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+            t = time.time()
+            try:
+                rc = subprocess.run(cmd, env=env, stdout=fo, stderr=fe, timeout=TIMEOUT).returncode
+            except subprocess.TimeoutExpired:
+                rc = 'timeout'
+            dt = time.time() - t
+            fo.seek(0)
+            fe.seek(0)
+            so, se = fo.read(), fe.read()
         lines = so.decode('utf-8', 'replace').splitlines()
         for j in range(len(chunk)):
             out.append([lines[2 * j], lines[2 * j + 1]] if 2 * j + 1 < len(lines) else None)
