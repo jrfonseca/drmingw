@@ -3,7 +3,6 @@
   "onboarding": false,
   "requireConfig": "required",
   "enabledManagers": [
-    "git-submodules",
     "custom.regex"
   ],
   "git-submodules": {
@@ -119,5 +118,7 @@
       "depNameTemplate": "mstorsjo/llvm-mingw",
       "datasourceTemplate": "github-release-attachments"
     }
-  ]
+  ],
+  "branchPrefix": "renovate/trial-",
+  "prCreation": "not-pending"
 }

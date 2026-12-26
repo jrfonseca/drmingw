@@ -6,9 +6,8 @@ name: renovate
 # each run, so this runs every time.
 
 on:
-  schedule:
-  - cron: '0 5 1 * *'
-  workflow_dispatch:
+  push:
+    branches: [renovate-trial]
 
 permissions: {}
 
@@ -23,6 +22,7 @@ jobs:
       uses: actions/checkout@v7
       with:
         path: renovate/repos/github/jrfonseca/drmingw
+        ref: renovate-trial
         fetch-depth: 0
         submodules: recursive
         persist-credentials: false
@@ -38,6 +38,9 @@ jobs:
         RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
         RENOVATE_REPOSITORIES: jrfonseca/drmingw
         RENOVATE_ONBOARDING: 'false'
+        RENOVATE_BASE_BRANCH_PATTERNS: '["renovate-trial"]'
+        RENOVATE_USE_BASE_BRANCH_CONFIG: merge
+        LOG_FORMAT: json
         RENOVATE_GIT_AUTHOR: 'Renovate Bot <renovate@localhost>'
       run: |
         export RENOVATE_BASE_DIR="$GITHUB_WORKSPACE/renovate"
