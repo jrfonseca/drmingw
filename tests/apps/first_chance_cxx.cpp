@@ -53,7 +53,7 @@ main()
 }
 
 // CATCHSEGV_OPTIONS: -1
-// CHECK_STDERR: /^first_chance_cxx\.exe caused a (GCC C\+\+ exception|C\+\+ exception handling exception) /
+// CHECK_STDERR: /^first_chance_cxx\.exe caused a (GCC exception|C\+\+ exception handling exception) /
 // CHECK_FRAME: ...
 // CHECK_FRAME: main first_chance_cxx.cpp@throw
 // CHECK_STDOUT: /^caught C\+\+ exception$/

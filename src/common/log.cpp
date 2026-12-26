@@ -708,7 +708,7 @@ getExceptionString(NTSTATUS ExceptionCode)
         return "C++ exception handling exception";
     case STATUS_GCC_THROW: // 0x20474343
         // libgcc's unwind-seh.c, and LLVM's libunwind too
-        return "GCC C++ exception";
+        return "GCC exception";
 
     case EXCEPTION_GUARD_PAGE: // 0x80000001
         return "Guard Page Exception";
