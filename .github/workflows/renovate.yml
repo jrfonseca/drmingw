@@ -1,6 +1,8 @@
 name: renovate
 
-# Opens PRs when a vendored submodule (zlib, libdwarf, zstd) has a new release tag.
+# Opens PRs when a vendored submodule (zlib, libdwarf, zstd) has a new release tag, or
+# a toolchain that ci/dependencies* pin (niXman MinGW, llvm-mingw, Ninja) has a new
+# release, whose checksums it updates too (renovate.json).
 # Renovate reuses a clone in its base directory, so the workflow checks the repo out
 # there (with submodules) and unshallows them first. Renovate deletes its clone after
 # each run, so this runs every time.

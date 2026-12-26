@@ -3,7 +3,8 @@
   "onboarding": false,
   "requireConfig": "required",
   "enabledManagers": [
-    "git-submodules"
+    "git-submodules",
+    "custom.regex"
   ],
   "git-submodules": {
     "enabled": true
@@ -23,8 +24,100 @@
         "thirdparty/libdwarf"
       ],
       "versioning": "regex:^libdwarf-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "description": "The Linux and Windows on Arm builds use the same llvm-mingw release, whose tags are dates",
+      "matchDepNames": [
+        "mstorsjo/llvm-mingw"
+      ],
+      "groupName": "llvm-mingw",
+      "versioning": "regex:^(?<major>\\d{8})$"
+    },
+    {
+      "description": "The 32-bit and 64-bit builds use the same niXman release",
+      "matchPackageNames": [
+        "niXman/mingw-builds-binaries"
+      ],
+      "groupName": "niXman MinGW"
+    },
+    {
+      "description": "Commit messages like the repository's",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "semanticCommits": "disabled",
+      "commitMessagePrefix": "ci:"
     }
   ],
   "cloneSubmodules": false,
-  "prHourlyLimit": 0
+  "prHourlyLimit": 0,
+  "customDatasources": {
+    "nixman-mingw64": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/niXman/mingw-builds-binaries/releases",
+      "transformTemplates": [
+        "{\"releases\": [$.{\"version\": tag_name, \"releaseTimestamp\": published_at, \"digest\": $substringAfter(assets[$contains(name, /^x86_64-.*-release-win32-seh-msvcrt-/) and digest].digest, \"sha256:\")}[digest]]}"
+      ]
+    },
+    "nixman-mingw32": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/niXman/mingw-builds-binaries/releases",
+      "transformTemplates": [
+        "{\"releases\": [$.{\"version\": tag_name, \"releaseTimestamp\": published_at, \"digest\": $substringAfter(assets[$contains(name, /^i686-.*-release-win32-dwarf-msvcrt-/) and digest].digest, \"sha256:\")}[digest]]}"
+      ]
+    }
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "niXman's 64-bit MinGW.  File names split the tag in two, which github-release-attachments can't follow, so the checksum is from GitHub's API",
+      "managerFilePatterns": [
+        "ci/dependencies.ps1"
+      ],
+      "matchStrings": [
+        "https://github\\.com/niXman/mingw-builds-binaries/releases/download/(?<currentValue>[^/]+)/x86_64-\\S+-release-win32-seh-msvcrt-\\S+\\.7z'\\n\\$MINGW_64_SUM = '(?<currentDigest>[0-9a-f]{64})'"
+      ],
+      "depNameTemplate": "niXman/mingw-builds-binaries (64-bit)",
+      "packageNameTemplate": "niXman/mingw-builds-binaries",
+      "datasourceTemplate": "custom.nixman-mingw64",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-rt_v\\d+-rev(?<build>\\d+)$",
+      "autoReplaceStringTemplate": "https://github.com/niXman/mingw-builds-binaries/releases/download/{{{newValue}}}/x86_64-{{{replace '-rt_.*$' '' newValue}}}-release-win32-seh-msvcrt-{{{replace '^[^-]*-' '' newValue}}}.7z'\n$MINGW_64_SUM = '{{{newDigest}}}'"
+    },
+    {
+      "customType": "regex",
+      "description": "niXman's 32-bit MinGW.  File names split the tag in two, which github-release-attachments can't follow, so the checksum is from GitHub's API",
+      "managerFilePatterns": [
+        "ci/dependencies.ps1"
+      ],
+      "matchStrings": [
+        "https://github\\.com/niXman/mingw-builds-binaries/releases/download/(?<currentValue>[^/]+)/i686-\\S+-release-win32-dwarf-msvcrt-\\S+\\.7z'\\n\\$MINGW_32_SUM = '(?<currentDigest>[0-9a-f]{64})'"
+      ],
+      "depNameTemplate": "niXman/mingw-builds-binaries (32-bit)",
+      "packageNameTemplate": "niXman/mingw-builds-binaries",
+      "datasourceTemplate": "custom.nixman-mingw32",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-rt_v\\d+-rev(?<build>\\d+)$",
+      "autoReplaceStringTemplate": "https://github.com/niXman/mingw-builds-binaries/releases/download/{{{newValue}}}/i686-{{{replace '-rt_.*$' '' newValue}}}-release-win32-dwarf-msvcrt-{{{replace '^[^-]*-' '' newValue}}}.7z'\n$MINGW_32_SUM = '{{{newDigest}}}'"
+    },
+    {
+      "customType": "regex",
+      "description": "Ninja and llvm-mingw for Windows",
+      "managerFilePatterns": [
+        "ci/dependencies.ps1"
+      ],
+      "matchStrings": [
+        "https://github\\.com/(?<depName>ninja-build/ninja|mstorsjo/llvm-mingw)/releases/download/(?<currentValue>[^/]+)/\\S+'\\n\\$\\w+_SUM = '(?<currentDigest>[0-9a-f]{64})'"
+      ],
+      "datasourceTemplate": "github-release-attachments"
+    },
+    {
+      "customType": "regex",
+      "description": "llvm-mingw for Linux",
+      "managerFilePatterns": [
+        "ci/dependencies-clang.sh"
+      ],
+      "matchStrings": [
+        "llvm_release=(?<currentValue>\\d{8})\\n(?:.*\\n)*?llvm_sum=(?<currentDigest>[0-9a-f]{64})"
+      ],
+      "depNameTemplate": "mstorsjo/llvm-mingw",
+      "datasourceTemplate": "github-release-attachments"
+    }
+  ]
 }
