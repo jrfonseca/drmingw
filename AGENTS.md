@@ -189,7 +189,7 @@ To cut a release, tag the commit with the version, as `X.Y.Z` with no `v` prefix
 2. **No direct `dbghelp.dll` imports.** Code links `mgwhelp_implib` (the `mgwhelp.dll` import library) and includes `<dbghelp.h>` only for declarations. Only `src/mgwhelp` itself links `dbghelp.dll`, from `WINDBG_DIR`.
 3. **Static linking.** Binaries use `-static`, plus `-static-libgcc` and `-static-libstdc++` for GCC. No MinGW runtime DLLs in the dependency tree.
 4. **`-fno-omit-frame-pointer`** on the test apps' Debug and RelWithDebInfo builds (set in `tests/apps/CMakeLists.txt`), so stack unwinding works in the tests.
-5. **32-bit import libraries.** On i686 GCC builds, `src/mgwhelp` and `src/exchndl` generate their import libraries with `dlltool --kill-at`.
+5. **32-bit import libraries.** On i686, `src/mgwhelp` (all compilers) and `src/exchndl` (GCC only) generate their import libraries with `dlltool --kill-at`.
 6. **No `-gdwarf-aranges`.** mgwhelp finds symbols and lines without `.debug_aranges`, and Clang emits none by default. `test_mgwhelp_noaranges` and the Clang test apps cover this path, so don't add the flag.
 
 ## Code style

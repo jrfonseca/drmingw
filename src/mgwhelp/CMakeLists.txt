@@ -1,4 +1,4 @@
-if (CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_C_COMPILER_ID STREQUAL GNU)
+if (CMAKE_SIZEOF_VOID_P EQUAL 4)
     # Build import library separately, to deal with MinGW issues
 
     add_library (mgwhelp MODULE mgwhelp32exp.def)
