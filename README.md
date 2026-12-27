@@ -193,11 +193,11 @@ Make sure you don't use Dr. Mingw and ExcHndl at the same time -- the latter see
 
 ### Which options should I pass to GCC/Clang when compiling?
 
-This options are _essential_ to produce suitable results are:
+This option is _essential_ to produce suitable results:
 
  * **`-g`** : produce debugging information
 
- * **`-fno-omit-frame-pointer`** : use the frame pointer (frame pointer usage is disabled by default in some architectures like `x86_64` and for some optimization levels; and it may be impossible to walk the call stack without it)
+`-fno-omit-frame-pointer` is no longer necessary: Dr. Mingw walks the call stack with the unwind information that GCC and Clang emit by default.  It still helps with code built without that information (e.g., with `-fno-asynchronous-unwind-tables -fno-unwind-tables`), where Dr. Mingw may otherwise have to guess the callers by scanning the stack.  Dr. Mingw 0.9.14 and earlier do need it.
 
 You can choose more detailed debug info, e.g., `-g3`, `-ggdb`. But so far I have seen no evidence this will lead to better results, at least as far as Dr. Mingw is concerned.
 
