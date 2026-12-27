@@ -92,7 +92,9 @@ If you deploy ExcHndl together your own programs you can have almost the same ex
 
 You can use ExcHndl by:
 
-  * including `exchndl.dll`, `mgwhelp.dll`, `dbghelp.dll`, `dbgcore.dll`, `symsrv.dll`, and `symsrv.yes` with your application binaries
+  * including `exchndl.dll` and `mgwhelp.dll` with your application binaries
+
+  * optionally, also including `dbghelp.dll`, `dbgcore.dll`, `symsrv.dll`, and `symsrv.yes`, all in the same directory, to download symbols for Windows' own DLLs from Microsoft's symbol server when your application crashes.  Without them, ExcHndl uses the `dbghelp.dll` that comes with Windows, which doesn't support symbol servers: your own code's symbols (DWARF, or PDBs found locally) are unaffected, but functions in Windows' DLLs are named after the nearest export, which can be the wrong function, and 32-bit stack traces through those DLLs may be less reliable.
 
   * then either:
 
@@ -128,7 +130,7 @@ ExcHndl reports unhandled exceptions on every thread of the process, including t
 
 ### Example
 
-The sample `sample.exe` application uses the second method above.  Copy all DLLs mentioned above to the executable directory.  When you run it, even before general protection fault dialog box appears, it's written to the `sample.RPT` file a report of the fault.
+The sample `sample.exe` application uses the second method above.  Copy `exchndl.dll` and `mgwhelp.dll`, and optionally the other files mentioned above, to the executable directory.  When you run it, even before general protection fault dialog box appears, it's written to the `sample.RPT` file a report of the fault.
 
 Here is how `sample.RPT` should look like:
 
