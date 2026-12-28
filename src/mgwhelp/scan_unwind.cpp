@@ -179,11 +179,11 @@ decode_call(const scan_unwind_env *env, DWORD64 ret, bool *target_known, DWORD64
 
 
 // Import thunks and incremental linking thunks: jmp rel32 or rel8, or
-// jmp [disp32]
+// jmp [disp32].  Up to the address the frame is at, which may be a thunk's.
 static DWORD64
-follow_thunks(const scan_unwind_env *env, DWORD64 target)
+follow_thunks(const scan_unwind_env *env, DWORD64 target, DWORD64 address)
 {
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < 2 && target != address; ++i) {
         BYTE b[6];
         if (!read_memory(env, target, b, sizeof b)) {
             break;
@@ -228,7 +228,7 @@ check_candidate(const scan_unwind_env *env, const callee_info *callee, DWORD64 s
     candidate_kind kind = CANDIDATE_UNKNOWN;
     const char *why = "";
     if (target_known && callee->has_code) {
-        target = follow_thunks(env, target);
+        target = follow_thunks(env, target, callee->address);
         if (target - callee->code.module_base >= callee->code.module_size) {
             kind = CANDIDATE_REFUTED;
             why = ", in another module";

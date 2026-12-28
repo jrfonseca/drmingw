@@ -95,6 +95,9 @@ void fpo_outer(void);
 void thunk_caller(void);
 void fp_hotpatch(void);
 void scan_limit(void);
+void import_thunk(void);
+void import_thunk_return(void);
+void stale_register(void);
 #ifdef _WIN64
 void pdata_stale(void);
 void pdata_zero_bp(void);
@@ -464,6 +467,44 @@ nullCallHandler(PEXCEPTION_POINTERS pExceptionInfo)
 }
 
 
+// Stopped at an import thunk, whose return address is after a call to it, and
+// not to where it jumps, below one that may be after a call to any function
+static void
+run_import_thunk(void)
+{
+    const SIZE_T size = 4096;
+    void *pStack = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    UINT_PTR *pWords = (UINT_PTR *)pStack;
+    pWords[0] = (UINT_PTR)import_thunk_return;
+    pWords[1] = (UINT_PTR)stale_register;
+    CONTEXT Context;
+    captureContext(&Context);
+#ifdef _WIN64
+    Context.Rip = (DWORD64)(UINT_PTR)import_thunk;
+    Context.Rsp = (DWORD64)(UINT_PTR)pStack;
+#else
+    Context.Eip = (DWORD)(UINT_PTR)import_thunk;
+    Context.Esp = (DWORD)(UINT_PTR)pStack;
+#endif
+    STACKFRAME64 StackFrame;
+    initFrame(&StackFrame, &Context);
+    DWORD64 pcs[2] = {};
+    for (DWORD64 &pc : pcs) {
+        if (!StackWalk64(g_MachineType, g_hProcess, NULL, &StackFrame, &Context, NULL,
+                         SymFunctionTableAccess64, SymGetModuleBase64, NULL)) {
+            break;
+        }
+        pc = StackFrame.AddrPC.Offset;
+    }
+    bool ok = pcs[1] == (UINT_PTR)import_thunk_return;
+    test_line(ok, "import_thunk: frames");
+    if (!ok) {
+        test_diagnostic("frame 1: %s", symbolName(pcs[1]).c_str());
+    }
+    VirtualFree(pStack, 0, MEM_RELEASE);
+}
+
+
 static void (*volatile g_nullFunction)(void) = nullptr;
 
 extern "C" __attribute__((noinline)) void
@@ -651,6 +692,7 @@ main(int argc, char **argv)
     testScan("fp_hotpatch", fp_hotpatch, {"fp_hotpatch"});
     run_scan_limit();
     run_scan_end();
+    run_import_thunk();
 #ifdef _WIN64
     // DbgHelp restores rbp from .pdata
     testScan("pdata_stale", pdata_stale, {"pdata_stale"}, CHECK_BP);

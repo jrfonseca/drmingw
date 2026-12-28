@@ -53,6 +53,8 @@ stale_direct:
     call *__imp__GetTickCount@0
 stale_import:
     call *%eax
+    .globl _stale_register
+_stale_register:
 stale_register:
     call *(%eax,%ebx,4)
 stale_sib:
@@ -191,6 +193,16 @@ BEGIN(scan_limit)
     popl %ebp
     ret
 
+// An import thunk, and where a call to it returns
+BEGIN(import_thunk_caller)
+    call SYM(import_thunk)
+    .globl SYM(import_thunk_return)
+SYM(import_thunk_return):
+    ret
+
+BEGIN(import_thunk)
+    jmp *__imp__GetTickCount@0
+
 #elif defined(__x86_64__)
 
 BEGIN(stale_sites)
@@ -199,6 +211,7 @@ stale_direct:
     call *__imp_GetTickCount(%rip)
 stale_import:
     call *%rax
+    .globl stale_register
 stale_register:
     call *(%rax,%rbx,8)
 stale_sib:
@@ -332,6 +345,16 @@ BEGIN(scan_limit)
     popq %rsi
     popq %rbp
     ret
+
+// An import thunk, and where a call to it returns
+BEGIN(import_thunk_caller)
+    call SYM(import_thunk)
+    .globl SYM(import_thunk_return)
+SYM(import_thunk_return):
+    ret
+
+BEGIN(import_thunk)
+    jmp *__imp_GetTickCount(%rip)
 
 // With .pdata, but a word below its return address that a scan would take
 // for one, so that only DbgHelp's unwinding through .pdata gets it right
