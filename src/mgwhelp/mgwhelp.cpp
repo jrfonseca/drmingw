@@ -1413,9 +1413,10 @@ walk_dbghelp(struct mgwhelp_walk *walk,
     caller->r[sp] = frame->AddrStack.Offset;
     caller->valid |= (1u << pc) | (1u << sp);
 
-    // Wine's DbgHelp's walks would otherwise go on forever
+    // Wine's DbgHelp's walks through the frame pointer would otherwise go on
+    // forever.  On x86_64, it unwinds with .pdata, and rbp may well be zero.
     if (frame->AddrPC.Offset == 0 || frame->AddrStack.Offset <= walk->regs.r[sp] ||
-        (frame->AddrFrame.Offset == 0 && isInsideWine())) {
+        (machine == DWARF_UNWIND_I386 && frame->AddrFrame.Offset == 0 && isInsideWine())) {
         if (walk->debug) {
             OutputDebug("MGWHELP: unwind: dbghelp: end\n");
         }

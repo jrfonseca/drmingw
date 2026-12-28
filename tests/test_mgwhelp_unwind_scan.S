@@ -351,4 +351,20 @@ BEGIN(pdata_stale)
     ret
     .seh_endproc
 
+// Calls a function that only DbgHelp unwinds, with rbp zero, which isn't the end
+// of the stack, as without a frame pointer it's a register like any other
+BEGIN(pdata_zero_bp)
+    .seh_proc SYM(pdata_zero_bp)
+    pushq %rbp
+    .seh_pushreg %rbp
+    subq $32, %rsp
+    .seh_stackalloc 32
+    .seh_endprologue
+    xorl %ebp, %ebp
+    call SYM(pdata_stale)
+    addq $32, %rsp
+    popq %rbp
+    ret
+    .seh_endproc
+
 #endif

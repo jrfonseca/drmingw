@@ -97,6 +97,7 @@ void fp_hotpatch(void);
 void scan_limit(void);
 #ifdef _WIN64
 void pdata_stale(void);
+void pdata_zero_bp(void);
 #endif
 
 __declspec(dllimport) void unwind_dll_call(unwind_fn callback, int depth);
@@ -653,6 +654,7 @@ main(int argc, char **argv)
 #ifdef _WIN64
     // DbgHelp restores rbp from .pdata
     testScan("pdata_stale", pdata_stale, {"pdata_stale"}, CHECK_BP);
+    testScan("pdata_zero_bp", pdata_zero_bp, {"pdata_stale", "pdata_zero_bp"}, CHECK_BP);
 #endif
 
     {
