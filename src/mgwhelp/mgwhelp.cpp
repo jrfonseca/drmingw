@@ -1764,6 +1764,36 @@ MgwSymUnloadModule(HANDLE hProcess, DWORD_PTR BaseOfDll)
 }
 
 
+/*
+ * Replace the bare name DWARF gives a C++ function with the mangled one of the
+ * PE symbol at its address, if any, for the namespace and class.  GCC's LTO
+ * leaves both, and the linkage name, out of the DWARF.
+ */
+static void
+pe_qualify_name(struct mgwhelp_module *module, DWORD64 Addr, std::string &Name)
+{
+    std::string SymbolName;
+    DWORD64 Displacement = 0;
+    if (!module->lpFileBase || !pe_find_symbol(module, Addr, SymbolName, &Displacement) ||
+        Displacement != 0 || !is_itanium_mangled(SymbolName.c_str())) {
+        return;
+    }
+
+    // Identical functions may be folded into one, with the symbols of all, so
+    // check that it's the same one.  Operators are mangled as codes.
+    size_t Start = Name[0] == '~' ? 1 : 0;
+    std::string Identifier = Name.substr(Start, Name.find('<', Start) - Start);
+    if (Identifier.compare(0, 8, "operator") != 0 &&
+        SymbolName.find(std::to_string(Identifier.size()) + Identifier) == std::string::npos) {
+        return;
+    }
+
+    // Leave out suffixes, such as .lto_priv.0, .cold, or stdcall's @4, as
+    // linkage names in DWARF do
+    Name = SymbolName.substr(0, SymbolName.find_first_of(".@"));
+}
+
+
 // Unicode stubs
 
 
@@ -1815,6 +1845,9 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
     if (module && module->dwarf.dbg) {
         struct dwarf_symbol_info info = {};
         if (dwarf_find_symbol(&module->dwarf, Offset, &info)) {
+            if (info.unqualified) {
+                pe_qualify_name(module, Offset - info.offset_addr, info.functionname);
+            }
             fill_symbol(Symbol, CP_UTF8, info.functionname, module, Address - info.offset_addr,
                         info.size, 0, SymTagFunction);
             if (Displacement) {

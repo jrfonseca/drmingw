@@ -36,6 +36,9 @@ extern "C" {
 
 struct dwarf_symbol_info {
     std::string functionname;
+    // whether functionname has no namespace or class, for lack of a linkage name
+    // or DIEs that tell whether there's one
+    bool unqualified;
     unsigned int offset_addr;
     // of the function's range that holds the address
     unsigned int size;

@@ -555,6 +555,15 @@ next_sibling(Dwarf_Debug dbg, Dwarf_Die die)
     return sibling;
 }
 
+static bool
+get_reference(Dwarf_Debug dbg, Dwarf_Die die, Dwarf_Half attrnum, Dwarf_Off *offset)
+{
+    Error error(dbg);
+    Attribute attr;
+    return dwarf_attr(die, attrnum, attr.out(), error) == DW_DLV_OK &&
+           dwarf_global_formref(attr, offset, error) == DW_DLV_OK;
+}
+
 /*
  * Finds the inlined functions in a function that hold addr, from the outermost
  * in, also through lexical blocks, and keeps the call site of the outermost
@@ -791,8 +800,9 @@ scope_prefix(dwarf_module *dwarf, Dwarf_Off die_offset)
  * such as static ones, so those get the namespace and class from the DIEs.
  */
 static std::string
-func_name(dwarf_module *dwarf, Dwarf_Off die_offset)
+func_name(dwarf_module *dwarf, Dwarf_Off die_offset, bool *unqualified)
 {
+    *unqualified = false;
     Dwarf_Debug dbg = dwarf->dbg;
     Error error(dbg);
     std::string name;
@@ -820,16 +830,19 @@ func_name(dwarf_module *dwarf, Dwarf_Off die_offset)
             name_offset = die_offset;
         }
 
-        Attribute ref;
-        if ((dwarf_attr(die, DW_AT_abstract_origin, ref.out(), error) != DW_DLV_OK &&
-             dwarf_attr(die, DW_AT_specification, ref.out(), error) != DW_DLV_OK) ||
-            dwarf_global_formref(ref, &die_offset, error) != DW_DLV_OK ||
+        if ((!get_reference(dbg, die, DW_AT_abstract_origin, &die_offset) &&
+             !get_reference(dbg, die, DW_AT_specification, &die_offset)) ||
             dwarf_offdie_b(dbg, die_offset, TRUE, die.out(), error) != DW_DLV_OK) {
             break;
         }
     }
 
-    return name.empty() ? linkage_name : scope_prefix(dwarf, name_offset) + name;
+    if (name.empty()) {
+        return linkage_name;
+    }
+    std::string prefix = scope_prefix(dwarf, name_offset);
+    *unqualified = prefix.empty();
+    return prefix + name;
 }
 
 
@@ -844,7 +857,7 @@ find_symbol(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_symbol_info *info
         }
         // Without a name, e.g., if GCC's LTO lost the DIE it would come from,
         // the PE symbols name it.
-        info->functionname = func_name(dwarf, func.die_offset);
+        info->functionname = func_name(dwarf, func.die_offset, &info->unqualified);
         info->offset_addr = addr - func.low;
         info->size = func.high - func.low;
         return true;
