@@ -742,6 +742,10 @@ main(int argc, char **argv)
         checkUnDecorate(MANGLED_EXPORT_C, UNDNAME_NAME_ONLY, "test_mgwhelp_ns::export_c");
         checkUnDecorate(MANGLED_EXPORT_C, UNDNAME_NO_ARGUMENTS, "test_mgwhelp_ns::export_c");
 
+        // With x86's leading underscore, as public symbols have in some PDBs
+        checkUnDecorate("_" MANGLED_EXPORT_C, UNDNAME_COMPLETE, "test_mgwhelp_ns::export_c(int)");
+        checkUnDecorate("_" MANGLED_EXPORT_C, UNDNAME_NAME_ONLY, "test_mgwhelp_ns::export_c");
+
         // An MSVC name, which is left to DbgHelp
         checkUnDecorate("?f@@YAXXZ", UNDNAME_COMPLETE, "void __cdecl f(void)");
         checkUnDecorate("?f@@YAXXZ", UNDNAME_NAME_ONLY, "f");

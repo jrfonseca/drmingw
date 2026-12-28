@@ -743,9 +743,18 @@ GetModuleBase(HANDLE hProcess, DWORD64 dwAddress)
 }
 
 
+// Public symbols in some x86 PDBs keep the underscore that x86 prepends to names
+static const char *
+skip_x86_underscore(const char *name)
+{
+    return strncmp(name, "__Z", 3) == 0 ? name + 1 : name;
+}
+
+
 static bool
 is_itanium_mangled(const char *name)
 {
+    name = skip_x86_underscore(name);
     return name[0] == '_' && name[1] == 'Z';
 }
 
@@ -765,6 +774,7 @@ demangle(const char *mangled, DWORD Flags)
     if (!is_itanium_mangled(mangled)) {
         return NULL;
     }
+    mangled = skip_x86_underscore(mangled);
 
     int options = DMGL_PARAMS | DMGL_TYPES;
     if (Flags & UNDNAME_NAME_ONLY) {
