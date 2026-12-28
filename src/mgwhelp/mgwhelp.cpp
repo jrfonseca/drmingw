@@ -863,6 +863,106 @@ MgwUnDecorateSymbolName(PCSTR DecoratedName,
 }
 
 
+static PIMAGE_NT_HEADERS
+pe_nt_headers(struct mgwhelp_module *module)
+{
+    PIMAGE_DOS_HEADER pDosHeader = (PIMAGE_DOS_HEADER)module->lpFileBase;
+    return (PIMAGE_NT_HEADERS)(module->lpFileBase + pDosHeader->e_lfanew);
+}
+
+
+static PIMAGE_DATA_DIRECTORY
+pe_data_directory(PIMAGE_NT_HEADERS pNtHeaders, unsigned index)
+{
+    if (pNtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+        PIMAGE_OPTIONAL_HEADER64 pOptionalHeader =
+            (PIMAGE_OPTIONAL_HEADER64)&pNtHeaders->OptionalHeader;
+        if (index < pOptionalHeader->NumberOfRvaAndSizes) {
+            return &pOptionalHeader->DataDirectory[index];
+        }
+    } else {
+        PIMAGE_OPTIONAL_HEADER32 pOptionalHeader =
+            (PIMAGE_OPTIONAL_HEADER32)&pNtHeaders->OptionalHeader;
+        if (index < pOptionalHeader->NumberOfRvaAndSizes) {
+            return &pOptionalHeader->DataDirectory[index];
+        }
+    }
+    return NULL;
+}
+
+
+// Whether the module's debug directory names a PDB, unlike LLD's build ids,
+// which have an empty name
+static bool
+pe_has_codeview(struct mgwhelp_module *module)
+{
+    PIMAGE_NT_HEADERS pNtHeaders = pe_nt_headers(module);
+    PIMAGE_DATA_DIRECTORY pDirectory = pe_data_directory(pNtHeaders, IMAGE_DIRECTORY_ENTRY_DEBUG);
+    if (!pDirectory || !pDirectory->VirtualAddress) {
+        return false;
+    }
+    PIMAGE_DEBUG_DIRECTORY pDebug = (PIMAGE_DEBUG_DIRECTORY)pe_rva_to_ptr(
+        module, pNtHeaders, pDirectory->VirtualAddress, pDirectory->Size);
+    if (!pDebug) {
+        return false;
+    }
+    for (DWORD i = 0; i < pDirectory->Size / sizeof *pDebug; ++i) {
+        DWORD Offset = pDebug[i].PointerToRawData;
+        DWORD Size = pDebug[i].SizeOfData;
+        if (pDebug[i].Type != IMAGE_DEBUG_TYPE_CODEVIEW || Offset > module->nFileSize ||
+            Size > module->nFileSize - Offset) {
+            continue;
+        }
+        const BYTE *pData = module->lpFileBase + Offset;
+        // RSDS: GUID and age; NB10: offset, signature and age
+        DWORD NameOffset = 0;
+        if (Size >= 4 && memcmp(pData, "RSDS", 4) == 0) {
+            NameOffset = 4 + 16 + 4;
+        } else if (Size >= 4 && memcmp(pData, "NB10", 4) == 0) {
+            NameOffset = 4 + 4 + 4 + 4;
+        }
+        if (NameOffset && NameOffset < Size && pData[NameOffset] != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+static bool
+module_has_pdb(HANDLE hProcess, struct mgwhelp_module *module, DWORD64 Address, bool debug)
+{
+    if (module->has_pdb < 0) {
+        bool has_pdb = false;
+        if (pe_has_codeview(module)) {
+            IMAGEHLP_MODULEW64 ModuleInfo;
+            ZeroMemory(&ModuleInfo, sizeof ModuleInfo);
+            ModuleInfo.SizeOfStruct = sizeof ModuleInfo;
+            BOOL bRet = SymGetModuleInfoW64(hProcess, module->Base, &ModuleInfo);
+            if (bRet && ModuleInfo.SymType == SymDeferred) {
+                // Looking up a symbol loads the module's
+                BYTE buffer[sizeof(SYMBOL_INFOW) + 256 * sizeof(WCHAR)] = {};
+                PSYMBOL_INFOW Symbol = (PSYMBOL_INFOW)buffer;
+                Symbol->SizeOfStruct = sizeof *Symbol;
+                Symbol->MaxNameLen = 256;
+                DWORD64 Displacement = 0;
+                SymFromAddrW(hProcess, Address, &Displacement, Symbol);
+                bRet = SymGetModuleInfoW64(hProcess, module->Base, &ModuleInfo);
+            }
+            // Wine's DbgHelp has SymDia for modules with DWARF too
+            has_pdb = bRet && (ModuleInfo.SymType == SymPdb || ModuleInfo.SymType == SymDia) &&
+                      ModuleInfo.LoadedPdbName[0] != L'\0';
+        }
+        module->has_pdb = has_pdb;
+    }
+    if (debug) {
+        OutputDebug("MGWHELP: %ls - %s\n", module->LoadedImageName,
+                    module->has_pdb ? "PDB loaded" : "no PDB");
+    }
+    return module->has_pdb;
+}
+
+
 /*
  * Stack walks.
  *
@@ -1060,72 +1160,6 @@ walk_lookup(struct mgwhelp_process *process, LPSTACKFRAME64 StackFrame)
 }
 
 
-static PIMAGE_NT_HEADERS
-pe_nt_headers(struct mgwhelp_module *module)
-{
-    PIMAGE_DOS_HEADER pDosHeader = (PIMAGE_DOS_HEADER)module->lpFileBase;
-    return (PIMAGE_NT_HEADERS)(module->lpFileBase + pDosHeader->e_lfanew);
-}
-
-
-static PIMAGE_DATA_DIRECTORY
-pe_data_directory(PIMAGE_NT_HEADERS pNtHeaders, unsigned index)
-{
-    if (pNtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
-        PIMAGE_OPTIONAL_HEADER64 pOptionalHeader =
-            (PIMAGE_OPTIONAL_HEADER64)&pNtHeaders->OptionalHeader;
-        if (index < pOptionalHeader->NumberOfRvaAndSizes) {
-            return &pOptionalHeader->DataDirectory[index];
-        }
-    } else {
-        PIMAGE_OPTIONAL_HEADER32 pOptionalHeader =
-            (PIMAGE_OPTIONAL_HEADER32)&pNtHeaders->OptionalHeader;
-        if (index < pOptionalHeader->NumberOfRvaAndSizes) {
-            return &pOptionalHeader->DataDirectory[index];
-        }
-    }
-    return NULL;
-}
-
-
-// Whether the module's debug directory names a PDB, unlike LLD's build ids,
-// which have an empty name
-static bool
-pe_has_codeview(struct mgwhelp_module *module)
-{
-    PIMAGE_NT_HEADERS pNtHeaders = pe_nt_headers(module);
-    PIMAGE_DATA_DIRECTORY pDirectory = pe_data_directory(pNtHeaders, IMAGE_DIRECTORY_ENTRY_DEBUG);
-    if (!pDirectory || !pDirectory->VirtualAddress) {
-        return false;
-    }
-    PIMAGE_DEBUG_DIRECTORY pDebug = (PIMAGE_DEBUG_DIRECTORY)pe_rva_to_ptr(
-        module, pNtHeaders, pDirectory->VirtualAddress, pDirectory->Size);
-    if (!pDebug) {
-        return false;
-    }
-    for (DWORD i = 0; i < pDirectory->Size / sizeof *pDebug; ++i) {
-        DWORD Offset = pDebug[i].PointerToRawData;
-        DWORD Size = pDebug[i].SizeOfData;
-        if (pDebug[i].Type != IMAGE_DEBUG_TYPE_CODEVIEW || Offset > module->nFileSize ||
-            Size > module->nFileSize - Offset) {
-            continue;
-        }
-        const BYTE *pData = module->lpFileBase + Offset;
-        // RSDS: GUID and age; NB10: offset, signature and age
-        DWORD NameOffset = 0;
-        if (Size >= 4 && memcmp(pData, "RSDS", 4) == 0) {
-            NameOffset = 4 + 16 + 4;
-        } else if (Size >= 4 && memcmp(pData, "NB10", 4) == 0) {
-            NameOffset = 4 + 4 + 4 + 4;
-        }
-        if (NameOffset && NameOffset < Size && pData[NameOffset] != 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-
 // Whether the module's exception directory has an entry for the address, at
 // the module's preferred base
 static bool
@@ -1164,40 +1198,6 @@ pe_has_runtime_function(struct mgwhelp_module *module, DWORD64 vma)
         }
     }
     return false;
-}
-
-
-static bool
-module_has_pdb(HANDLE hProcess, struct mgwhelp_module *module, DWORD64 Address, bool debug)
-{
-    if (module->has_pdb < 0) {
-        bool has_pdb = false;
-        if (pe_has_codeview(module)) {
-            IMAGEHLP_MODULEW64 ModuleInfo;
-            ZeroMemory(&ModuleInfo, sizeof ModuleInfo);
-            ModuleInfo.SizeOfStruct = sizeof ModuleInfo;
-            BOOL bRet = SymGetModuleInfoW64(hProcess, module->Base, &ModuleInfo);
-            if (bRet && ModuleInfo.SymType == SymDeferred) {
-                // Looking up a symbol loads the module's
-                BYTE buffer[sizeof(SYMBOL_INFOW) + 256 * sizeof(WCHAR)] = {};
-                PSYMBOL_INFOW Symbol = (PSYMBOL_INFOW)buffer;
-                Symbol->SizeOfStruct = sizeof *Symbol;
-                Symbol->MaxNameLen = 256;
-                DWORD64 Displacement = 0;
-                SymFromAddrW(hProcess, Address, &Displacement, Symbol);
-                bRet = SymGetModuleInfoW64(hProcess, module->Base, &ModuleInfo);
-            }
-            // Wine's DbgHelp has SymDia for modules with DWARF too
-            has_pdb = bRet && (ModuleInfo.SymType == SymPdb || ModuleInfo.SymType == SymDia) &&
-                      ModuleInfo.LoadedPdbName[0] != L'\0';
-        }
-        module->has_pdb = has_pdb;
-    }
-    if (debug) {
-        OutputDebug("MGWHELP: %ls - %s\n", module->LoadedImageName,
-                    module->has_pdb ? "PDB loaded" : "no PDB");
-    }
-    return module->has_pdb;
 }
 
 
@@ -1835,6 +1835,16 @@ fill_symbol(PSYMBOL_INFOW Symbol,
 }
 
 
+// Whether to ask DbgHelp for what the module's DWARF lacks.  Modules with PDBs
+// can have DWARF too, e.g., from the objects of llvm-mingw's CRT.
+static bool
+dbghelp_has_symbols(HANDLE hProcess, struct mgwhelp_module *module, DWORD64 Address)
+{
+    return !(module && module->dwarf.has_debug_info) ||
+           module_has_pdb(hProcess, module, Address, false);
+}
+
+
 BOOL WINAPI
 MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL_INFOW Symbol)
 {
@@ -1873,9 +1883,9 @@ MgwSymFromAddrW(HANDLE hProcess, DWORD64 Address, PDWORD64 Displacement, PSYMBOL
 
     // DbgHelp reads PDBs, so must come before DLL exports.  Native DbgHelp
     // resorts to the nearest preceding export by itself, but Wine's doesn't.
-    // Modules with DWARF are mgwhelp's alone, lest Wine's DbgHelp, which reads
-    // DWARF too, hide where mgwhelp fails.
-    if (!(module && module->dwarf.has_debug_info) &&
+    // Modules with DWARF and no PDB are mgwhelp's alone, lest Wine's DbgHelp,
+    // which reads DWARF too, hide where mgwhelp fails.
+    if (dbghelp_has_symbols(hProcess, module, Address) &&
         SymFromAddrW(hProcess, Address, Displacement, Symbol)) {
         return TRUE;
     }
@@ -1921,8 +1931,10 @@ MgwSymGetLineFromAddrW64(HANDLE hProcess,
             return TRUE;
         }
 
-        // Modules with DWARF are mgwhelp's alone, lest Wine's DbgHelp, which
-        // reads DWARF too, hide where mgwhelp fails.
+    }
+
+    // As in MgwSymFromAddrW
+    if (!dbghelp_has_symbols(hProcess, module, dwAddr)) {
         SetLastError(ERROR_INVALID_ADDRESS);
         return FALSE;
     }

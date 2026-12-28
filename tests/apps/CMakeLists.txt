@@ -394,6 +394,17 @@ if (MINGW)
     endif ()
 
     add_dwarf_app ("")
+
+    # DWARF for one source and a PDB for the others, as when linking objects
+    # that were built elsewhere, such as llvm-mingw's CRT
+    if (APPS_PDB)
+        add_library (dwarf_pdb_b OBJECT dwarf_b.c)
+        set_property (TARGET dwarf_pdb_b PROPERTY COMPILE_OPTIONS "")
+        add_test_executable (dwarf_pdb dwarf.c dwarf_cxx.cpp $<TARGET_OBJECTS:dwarf_pdb_b>)
+        get_target_property (_link_options dwarf_pdb LINK_OPTIONS)
+        list (REMOVE_ITEM _link_options -Wl,-S)
+        set_property (TARGET dwarf_pdb PROPERTY LINK_OPTIONS ${_link_options})
+    endif ()
 endif ()
 
 # The variants differ only in their DWARF, which -Wl,-S strips from PDB builds
