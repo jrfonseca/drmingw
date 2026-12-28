@@ -720,13 +720,16 @@ get_string(Dwarf_Debug dbg, Dwarf_Die die, Dwarf_Half attrnum, const char **str)
  * (DW_AT_abstract_origin), or on its declaration (DW_AT_specification), or on
  * the declaration of the latter.  A C++ mangled linkage name (_Z...) is
  * preferred anywhere along that chain, as it has the namespace and class, which
- * mgwhelp demangles; other linkage names, such as i686's _WinMain@16, aren't.
+ * mgwhelp demangles; other linkage names, such as i686's _WinMain@16, are only
+ * for functions without a name, such as Clang's .omp_task_entry. for OpenMP
+ * tasks.
  */
 static std::string
 func_name(Dwarf_Debug dbg, Dwarf_Off die_offset)
 {
     Error error(dbg);
     std::string name;
+    std::string linkage_name;
 
     Die die;
     if (dwarf_offdie_b(dbg, die_offset, TRUE, die.out(), error) != DW_DLV_OK) {
@@ -735,10 +738,14 @@ func_name(Dwarf_Debug dbg, Dwarf_Off die_offset)
 
     for (int depth = 0; die && depth < 8; ++depth) {
         const char *str = nullptr;
-        if ((get_string(dbg, die, DW_AT_linkage_name, &str) ||
-             get_string(dbg, die, DW_AT_MIPS_linkage_name, &str)) &&
-            strncmp(str, "_Z", 2) == 0) {
-            return str;
+        if (get_string(dbg, die, DW_AT_linkage_name, &str) ||
+            get_string(dbg, die, DW_AT_MIPS_linkage_name, &str)) {
+            if (strncmp(str, "_Z", 2) == 0) {
+                return str;
+            }
+            if (linkage_name.empty()) {
+                linkage_name = str;
+            }
         }
         if (name.empty() && get_string(dbg, die, DW_AT_name, &str)) {
             name = str;
@@ -754,7 +761,7 @@ func_name(Dwarf_Debug dbg, Dwarf_Off die_offset)
         }
     }
 
-    return name;
+    return name.empty() ? linkage_name : name;
 }
 
 

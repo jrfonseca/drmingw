@@ -46,7 +46,7 @@ if (MINGW)
     foreach (_dll IN ITEMS
         libgcc_s_seh-1.dll libgcc_s_dw2-1.dll libgcc_s_sjlj-1.dll
         libstdc++-6.dll libssp-0.dll libwinpthread-1.dll
-        libc++.dll libunwind.dll
+        libc++.dll libunwind.dll libomp.dll
     )
         # GCC finds its own runtime DLLs in its library directories, but
         # others ship them in bin directories.
@@ -291,6 +291,13 @@ endif ()
 if (MSVC AND POLICY CMP0184)
     set_target_properties (inline_caller PROPERTIES MSVC_RUNTIME_CHECKS "")
     target_compile_options (inline_caller PRIVATE /O2)
+endif ()
+
+# Clang's names for OpenMP tasks, whose DWARF has only a linkage name
+if (MINGW AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    add_test_executable (omp_task omp_task.c)
+    target_compile_options (omp_task PRIVATE -fopenmp)
+    target_link_options (omp_task PRIVATE -fopenmp)
 endif ()
 
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU")

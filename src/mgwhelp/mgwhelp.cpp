@@ -233,7 +233,9 @@ pe_find_symbol(struct mgwhelp_module *module,
                 OutputDebug("%04lu: 0x%08I64X %s\n", i, SymbolAddr, SymbolName);
             }
 
-            if (SymbolAddr <= Addr && SymbolName[0] != '.') {
+            // Sections have symbols too, such as .text, but some functions'
+            // names also start with a dot, such as Clang's .omp_task_entry.
+            if (SymbolAddr <= Addr && (bIsFunction || SymbolName[0] != '.')) {
                 DWORD64 SymbolDisp = Addr - SymbolAddr;
                 if (SymbolDisp < Displacement ||
                     (SymbolDisp == Displacement && bIsFunction && !bFunction)) {
