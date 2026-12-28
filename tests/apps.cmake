@@ -73,14 +73,17 @@ endif ()
 # GCC's LTO, on PE targets, loses the DIEs that the DIEs of the code refer to
 # for names: clones and inlined functions lack DW_AT_abstract_origin, so mgwhelp
 # names clone_me.constprop.0 from its PE symbol, and most C++ functions lack
-# DW_AT_linkage_name, so they're named without their namespace and class.
+# DW_AT_linkage_name, so they're named without their namespace and class.  So
+# are static functions with -g1, which leaves out the DIEs of namespaces.
 # These are marked as expected failures of the GCC apps, so that they're
 # noticed once fixed.
 set (TEST_APPS_GCC_XFAIL
+    dwarf_lines/cxx_internal
     dwarf_lto/clone
     dwarf_lto/cxx_static
     dwarf_lto/cxx_template
     dwarf_lto/cxx_overload
+    dwarf_lto/cxx_internal
 )
 
 # Expected failures of the GCC i686 apps with Microsoft's DbgHelp (on Windows,

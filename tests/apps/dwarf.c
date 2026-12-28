@@ -184,6 +184,7 @@ static const struct {
     {"cxx_static", cxx_static, 1},
     {"cxx_template", cxx_template, 1},
     {"cxx_overload", cxx_overload, 1},
+    {"cxx_internal", cxx_internal, 1},
 };
 
 
@@ -273,6 +274,9 @@ main(int argc, char **argv)
 
 // CASE: cxx_overload
 // CHECK_FRAME: dwarf_ns::overload dwarf_cxx.cpp@cxx_overload
+
+// CASE: cxx_internal
+// CHECK_FRAME: dwarf_ns::internal dwarf_cxx.cpp@cxx_internal
 
 // CASE: static_init
 // CHECK_FRAME: _GLOBAL__sub_I_dwarf_cxx.cpp dwarf_cxx.cpp@static_init

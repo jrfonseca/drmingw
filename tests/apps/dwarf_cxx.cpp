@@ -83,6 +83,15 @@ overload(double which)
     }
 }
 
+// GCC gives it no linkage name
+static NO_INLINE void
+internal(int which)
+{
+    if (which) {
+        CRASH(); // @cxx_internal
+    }
+}
+
 // A static object whose constructor crashes, before main, when it's the case.
 // Optimizing, Clang inlines it into the compilation unit's initializer,
 // through __cxx_global_var_init, whose call site is at line 0.  Other builds
@@ -130,4 +139,10 @@ cxx_overload(int which)
 {
     dwarf_ns::overload(0);
     dwarf_ns::overload((double)which); LINE_BARRIER
+}
+
+extern "C" void
+cxx_internal(int which)
+{
+    dwarf_ns::internal(which); LINE_BARRIER
 }

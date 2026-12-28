@@ -68,6 +68,12 @@ struct dwarf_func {
     Dwarf_Off die_offset;
 };
 
+// A namespace or class, whose DIE is at begin, and its descendants before end
+struct dwarf_scope {
+    Dwarf_Off begin;
+    Dwarf_Off end;
+};
+
 struct dwarf_cu {
     Dwarf_Off die_offset = 0;
     Dwarf_Addr base = 0;
@@ -79,10 +85,12 @@ struct dwarf_cu {
     std::vector<dwarf_line_span> lines;
     std::vector<std::string> files;
 
-    // Sorted by low, with the highest high up to each
     bool funcs_loaded = false;
+    // Sorted by low, with the highest high up to each
     std::vector<dwarf_func> funcs;
     std::vector<Dwarf_Addr> funcs_max_high;
+    // Sorted by begin, so outer ones come before those inside them
+    std::vector<dwarf_scope> scopes;
 };
 
 struct dwarf_fde_list {

@@ -479,6 +479,19 @@ static const DWORD foo_line = __LINE__; static int foo(int a, int b) {
     return a * b;
 }
 
+// Functions that GCC gives no linkage name, so only the DIEs around them tell
+// their namespace and class
+namespace test_mgwhelp_ns {
+namespace {
+struct Internal {
+    static int method(int x);
+};
+static const DWORD internal_line = __LINE__; int Internal::method(int x) {
+    return x + 1;
+}
+} // namespace
+} // namespace test_mgwhelp_ns
+
 
 /*
  * GNU ld sorts .text$* sections by name, after all .text sections, so the
@@ -676,6 +689,10 @@ main(int argc, char **argv)
         loadModule(hProcess, GetModuleHandleA("kernel32"));
 
         checkSymLine(hProcess, (PVOID)&foo, "foo", __FILE__, foo_line, 0);
+
+        checkSymLine(hProcess, (PVOID)&test_mgwhelp_ns::Internal::method,
+                     "test_mgwhelp_ns::(anonymous namespace)::Internal::method", __FILE__,
+                     test_mgwhelp_ns::internal_line, 0);
 
         checkSymLine(hProcess, (PVOID)&interleaved_a1, "interleaved_a1", __FILE__, interleaved_a1_line, 0);
         checkSymLine(hProcess, (PVOID)&interleaved_b, "interleaved_b", "test_mgwhelp_b.cpp", interleaved_b_line, 0);

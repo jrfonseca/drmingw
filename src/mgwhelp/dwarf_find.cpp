@@ -602,13 +602,22 @@ is_declaration(Dwarf_Debug dbg, Dwarf_Die die)
     return dwarf_hasattr(die, DW_AT_declaration, &present, error) == DW_DLV_OK && present;
 }
 
+static bool
+is_scope(Dwarf_Half tag)
+{
+    return tag == DW_TAG_namespace || tag == DW_TAG_class_type || tag == DW_TAG_structure_type ||
+           tag == DW_TAG_union_type;
+}
+
 /*
- * Indexes the address ranges of the functions in a compilation unit, searching
- * all DIEs, as functions may be inside namespaces, classes, or other functions.
- * Function declarations are skipped, as C++ headers' classes have many.
+ * Indexes the address ranges of the functions in a compilation unit, and its
+ * namespaces and classes, searching all DIEs, as functions may be inside
+ * namespaces, classes, or other functions.  Function declarations are skipped,
+ * as C++ headers' classes have many.  The DIEs searched are those from die on,
+ * up to the offset end.
  */
 static void
-index_funcs(Dwarf_Debug dbg, Die die, Dwarf_Addr cu_base, std::vector<dwarf_func> &funcs)
+index_funcs(Dwarf_Debug dbg, Die die, Dwarf_Off end, dwarf_cu &cu)
 {
     Error error(dbg);
     while (die) {
@@ -621,17 +630,28 @@ index_funcs(Dwarf_Debug dbg, Die die, Dwarf_Addr cu_base, std::vector<dwarf_func
         if (tag == DW_TAG_subprogram) {
             std::vector<dwarf_range> ranges;
             Dwarf_Off die_offset = 0;
-            if (record_die(dbg, die, cu_base, ranges) &&
+            if (record_die(dbg, die, cu.base, ranges) &&
                 dwarf_dieoffset(die, &die_offset, error) == DW_DLV_OK) {
                 for (const dwarf_range &range : ranges) {
-                    funcs.push_back({range.low, range.high, die_offset});
+                    cu.funcs.push_back({range.low, range.high, die_offset});
                 }
             }
         }
 
-        index_funcs(dbg, first_child(dbg, die), cu_base, funcs);
+        Die next = next_sibling(dbg, die);
+        Dwarf_Off next_offset = end;
+        if (next) {
+            dwarf_dieoffset(next, &next_offset, error);
+        }
 
-        die = next_sibling(dbg, die);
+        Dwarf_Off scope_offset = 0;
+        if (is_scope(tag) && dwarf_dieoffset(die, &scope_offset, error) == DW_DLV_OK) {
+            cu.scopes.push_back({scope_offset, next_offset});
+        }
+
+        index_funcs(dbg, first_child(dbg, die), next_offset, cu);
+
+        die = std::move(next);
     }
 }
 
@@ -648,11 +668,12 @@ load_funcs(Dwarf_Debug dbg, dwarf_cu &cu)
     }
     cu.funcs.clear();
     cu.funcs_max_high.clear();
+    cu.scopes.clear();
 
     Error error(dbg);
     Die cu_die;
     if (dwarf_offdie_b(dbg, cu.die_offset, TRUE, cu_die.out(), error) == DW_DLV_OK) {
-        index_funcs(dbg, first_child(dbg, cu_die), cu.base, cu.funcs);
+        index_funcs(dbg, first_child(dbg, cu_die), ~(Dwarf_Off)0, cu);
     }
     std::sort(cu.funcs.begin(), cu.funcs.end(),
               [](const dwarf_func &a, const dwarf_func &b) { return a.low < b.low; });
@@ -716,19 +737,66 @@ get_string(Dwarf_Debug dbg, Dwarf_Die die, Dwarf_Half attrnum, const char **str)
 }
 
 /*
+ * The namespaces and classes that hold a DIE, as a prefix for its name.  As
+ * demanglers do, namespaces without a name get one, but classes don't.
+ */
+static std::string
+scope_prefix(dwarf_module *dwarf, Dwarf_Off die_offset)
+{
+    Dwarf_Debug dbg = dwarf->dbg;
+    Error error(dbg);
+    std::string prefix;
+
+    // Not always the unit of the function's code, with LTO
+    auto it = std::upper_bound(
+        dwarf->cus.begin(), dwarf->cus.end(), die_offset,
+        [](Dwarf_Off offset, const dwarf_cu &cu) { return offset < cu.die_offset; });
+    if (it == dwarf->cus.begin()) {
+        return prefix;
+    }
+    dwarf_cu &cu = *--it;
+    load_funcs(dbg, cu);
+
+    for (const dwarf_scope &scope : cu.scopes) {
+        if (scope.begin >= die_offset) {
+            break;
+        }
+        if (die_offset >= scope.end) {
+            continue;
+        }
+        Die die;
+        Dwarf_Half tag = 0;
+        const char *str = nullptr;
+        if (dwarf_offdie_b(dbg, scope.begin, TRUE, die.out(), error) != DW_DLV_OK ||
+            dwarf_tag(die, &tag, error) != DW_DLV_OK) {
+            continue;
+        }
+        if (get_string(dbg, die, DW_AT_name, &str)) {
+            prefix.append(str).append("::");
+        } else if (tag == DW_TAG_namespace) {
+            prefix.append("(anonymous namespace)::");
+        }
+    }
+    return prefix;
+}
+
+/*
  * The name of a function, which may be on the DIE it's an instance of
  * (DW_AT_abstract_origin), or on its declaration (DW_AT_specification), or on
  * the declaration of the latter.  A C++ mangled linkage name (_Z...) is
  * preferred anywhere along that chain, as it has the namespace and class, which
  * mgwhelp demangles; other linkage names, such as i686's _WinMain@16, are only
  * for functions without a name, such as Clang's .omp_task_entry. for OpenMP
- * tasks.
+ * tasks.  GCC gives no linkage name to functions that other units can't call,
+ * such as static ones, so those get the namespace and class from the DIEs.
  */
 static std::string
-func_name(Dwarf_Debug dbg, Dwarf_Off die_offset)
+func_name(dwarf_module *dwarf, Dwarf_Off die_offset)
 {
+    Dwarf_Debug dbg = dwarf->dbg;
     Error error(dbg);
     std::string name;
+    Dwarf_Off name_offset = 0;
     std::string linkage_name;
 
     Die die;
@@ -749,19 +817,19 @@ func_name(Dwarf_Debug dbg, Dwarf_Off die_offset)
         }
         if (name.empty() && get_string(dbg, die, DW_AT_name, &str)) {
             name = str;
+            name_offset = die_offset;
         }
 
         Attribute ref;
-        Dwarf_Off ref_offset = 0;
         if ((dwarf_attr(die, DW_AT_abstract_origin, ref.out(), error) != DW_DLV_OK &&
              dwarf_attr(die, DW_AT_specification, ref.out(), error) != DW_DLV_OK) ||
-            dwarf_global_formref(ref, &ref_offset, error) != DW_DLV_OK ||
-            dwarf_offdie_b(dbg, ref_offset, TRUE, die.out(), error) != DW_DLV_OK) {
+            dwarf_global_formref(ref, &die_offset, error) != DW_DLV_OK ||
+            dwarf_offdie_b(dbg, die_offset, TRUE, die.out(), error) != DW_DLV_OK) {
             break;
         }
     }
 
-    return name.empty() ? linkage_name : name;
+    return name.empty() ? linkage_name : scope_prefix(dwarf, name_offset) + name;
 }
 
 
@@ -776,7 +844,7 @@ find_symbol(dwarf_module *dwarf, Dwarf_Addr addr, struct dwarf_symbol_info *info
         }
         // Without a name, e.g., if GCC's LTO lost the DIE it would come from,
         // the PE symbols name it.
-        info->functionname = func_name(dbg, func.die_offset);
+        info->functionname = func_name(dwarf, func.die_offset);
         info->offset_addr = addr - func.low;
         info->size = func.high - func.low;
         return true;
