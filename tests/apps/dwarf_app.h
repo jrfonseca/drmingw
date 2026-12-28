@@ -59,6 +59,7 @@ void cxx_static(int which);
 void cxx_template(int which);
 void cxx_overload(int which);
 void cxx_internal(int which);
+void cxx_split(int which);
 
 
 #ifdef __cplusplus

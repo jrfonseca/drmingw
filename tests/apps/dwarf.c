@@ -151,6 +151,32 @@ case_clone(int which)
 }
 
 
+// GCC splits what follows the early return at -O2, to inline only the test into
+// split_caller, and then inlines it back here, as if called from this
+// function's first line.
+void split_me(int which);
+void
+split_me(int which)
+{
+    if (which == 0 || which == 7 || which == 12) {
+        return;
+    }
+    a_crash(0);
+    CRASH(); // @split
+    a_crash(0);
+    b_crash(0);
+    a_crash(0);
+}
+
+static NO_INLINE void
+split_caller(int which)
+{
+    split_me(which); LINE_BARRIER
+    split_me(which - 7); LINE_BARRIER
+    split_me(which - 12); LINE_BARRIER
+}
+
+
 #define CRASH_IN_MACRO(which) \
     do { \
         if (which) { \
@@ -179,12 +205,15 @@ static const struct {
     {"inline_twice1", case_inline_twice, 1},
     {"inline_twice2", case_inline_twice, 2},
     {"clone", case_clone, 3},
+    {"split", split_me, 1},
+    {"split_caller", split_caller, 0}, // only to call split_me
     {"macro", case_macro, 1},
     {"cxx_method", cxx_method, 1},
     {"cxx_static", cxx_static, 1},
     {"cxx_template", cxx_template, 1},
     {"cxx_overload", cxx_overload, 1},
     {"cxx_internal", cxx_internal, 1},
+    {"cxx_split", cxx_split, 1},
 };
 
 
@@ -260,6 +289,9 @@ main(int argc, char **argv)
 // CASE: clone
 // CHECK_FRAME: clone_me dwarf.c@clone
 
+// CASE: split
+// CHECK_FRAME: split_me dwarf.c@split
+
 // CASE: macro
 // CHECK_FRAME: case_macro dwarf.c@macro
 
@@ -277,6 +309,9 @@ main(int argc, char **argv)
 
 // CASE: cxx_internal
 // CHECK_FRAME: dwarf_ns::internal dwarf_cxx.cpp@cxx_internal
+
+// CASE: cxx_split
+// CHECK_FRAME: dwarf_ns::Klass::split_method dwarf_cxx.cpp@cxx_split
 
 // CASE: static_init
 // CHECK_FRAME: _GLOBAL__sub_I_dwarf_cxx.cpp dwarf_cxx.cpp@static_init

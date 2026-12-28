@@ -527,6 +527,9 @@ file_name(const dwarf_cu &cu, Dwarf_Unsigned fileno)
 
 struct func_info {
     Dwarf_Off die_offset = 0;
+    // the DIE its instances refer to, and the line it's declared at
+    Dwarf_Off origin = 0;
+    Dwarf_Unsigned decl_line = 0;
     // the function's range that holds the address
     Dwarf_Addr low = 0;
     Dwarf_Addr high = 0;
@@ -565,11 +568,33 @@ get_reference(Dwarf_Debug dbg, Dwarf_Die die, Dwarf_Half attrnum, Dwarf_Off *off
 }
 
 /*
+ * The line a function is declared at, which may be on its declaration, if it's
+ * a method, or 0.
+ */
+static Dwarf_Unsigned
+get_decl_line(Dwarf_Debug dbg, Dwarf_Off die_offset)
+{
+    Error error(dbg);
+    Dwarf_Unsigned line = 0;
+    Die die;
+    if (dwarf_offdie_b(dbg, die_offset, TRUE, die.out(), error) == DW_DLV_OK &&
+        !getudata(dbg, die, DW_AT_decl_line, &line) &&
+        get_reference(dbg, die, DW_AT_specification, &die_offset) &&
+        dwarf_offdie_b(dbg, die_offset, TRUE, die.out(), error) == DW_DLV_OK) {
+        getudata(dbg, die, DW_AT_decl_line, &line);
+    }
+    return line;
+}
+
+/*
  * Finds the inlined functions in a function that hold addr, from the outermost
  * in, also through lexical blocks, and keeps the call site of the outermost
- * one that has one, which is where in the function the address is.  Call sites
- * at line 0, as of Clang's __cxx_global_var_init in the initializers it
- * generates, are skipped for the next one in.
+ * one that has one, which is where in the function the address is.  Skipped
+ * for the next one in are call sites:
+ * - at line 0, as of Clang's __cxx_global_var_init in the initializers it
+ *   generates;
+ * - of the function in itself, at the line it's declared, which GCC makes up
+ *   when it splits a function, and then inlines the part back.
  */
 static void
 search_inlined(Dwarf_Debug dbg, Die die, Dwarf_Addr addr, Dwarf_Addr cu_base, func_info &info)
@@ -588,9 +613,14 @@ search_inlined(Dwarf_Debug dbg, Die die, Dwarf_Addr addr, Dwarf_Addr cu_base, fu
                 if (tag == DW_TAG_inlined_subroutine && !info.has_call &&
                     getudata(dbg, die, DW_AT_call_file, &call_file) &&
                     getudata(dbg, die, DW_AT_call_line, &call_line) && call_line) {
-                    info.has_call = true;
-                    info.call_file = call_file;
-                    info.call_line = call_line;
+                    Dwarf_Off origin = 0;
+                    if (call_line != info.decl_line ||
+                        !get_reference(dbg, die, DW_AT_abstract_origin, &origin) ||
+                        origin != info.origin) {
+                        info.has_call = true;
+                        info.call_file = call_file;
+                        info.call_line = call_line;
+                    }
                 }
                 search_inlined(dbg, first_child(dbg, die), addr, cu_base, info);
                 return;
@@ -725,6 +755,9 @@ search_func_in_cu(Dwarf_Debug dbg, dwarf_cu &cu, Dwarf_Addr addr, func_info &inf
     Error error(dbg);
     Die die;
     if (dwarf_offdie_b(dbg, found->die_offset, TRUE, die.out(), error) == DW_DLV_OK) {
+        info.origin = found->die_offset;
+        get_reference(dbg, die, DW_AT_abstract_origin, &info.origin);
+        info.decl_line = get_decl_line(dbg, info.origin);
         search_inlined(dbg, first_child(dbg, die), addr, cu.base, info);
     }
     return true;

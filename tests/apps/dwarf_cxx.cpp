@@ -40,6 +40,20 @@ struct Klass
 {
     NO_INLINE void method(int which);
     NO_INLINE static void static_method(int which);
+
+    // Like split_me in dwarf.c.  Defined here so that its line is only on its
+    // declaration's DIE.
+    void split_method(int which)
+    {
+        if (which == 0 || which == 7 || which == 12) {
+            return;
+        }
+        a_crash(0);
+        CRASH(); // @cxx_split
+        a_crash(0);
+        b_crash(0);
+        a_crash(0);
+    }
 };
 
 NO_INLINE void
@@ -56,6 +70,14 @@ Klass::static_method(int which)
     if (which) {
         CRASH(); // @cxx_static
     }
+}
+
+static NO_INLINE void
+split_caller(Klass *k, int which)
+{
+    k->split_method(which); LINE_BARRIER
+    k->split_method(which - 7); LINE_BARRIER
+    k->split_method(which - 12); LINE_BARRIER
 }
 
 template <typename T>
@@ -139,6 +161,18 @@ cxx_overload(int which)
 {
     dwarf_ns::overload(0);
     dwarf_ns::overload((double)which); LINE_BARRIER
+}
+
+extern "C" void
+cxx_split(int which)
+{
+    dwarf_ns::Klass k;
+    if (dwarf_null) { // never, but the compiler can't tell
+        dwarf_ns::split_caller(&k, which);
+    }
+    // Through a pointer, so that it isn't inlined
+    void (dwarf_ns::Klass::*volatile method)(int) = &dwarf_ns::Klass::split_method;
+    (k.*method)(which); LINE_BARRIER
 }
 
 extern "C" void
