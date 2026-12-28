@@ -218,6 +218,7 @@ install (FILES include/exchndl.h DESTINATION include)
 add_subdirectory (src)
 add_subdirectory (sample)
 add_subdirectory (tests)
+add_subdirectory (tools/probe)
 
 
 ##############################################################################

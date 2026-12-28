@@ -72,3 +72,33 @@ Functions are compared without parameters or leading underscores; lines by file 
 - **Random addresses** land anywhere in executable sections, including padding, import thunks and data the linker puts there (MinGW's constructor and destructor lists are in `.text`), so neither side's answer is always meaningful there.
 - **The reference isn't always right:** it leaves names mangled that libiberty demangles, names local labels in hand-written assembly where we name the function (`..@1229.end`), and puts its line 0 where we give the nearest line.
 - **Duplicate addresses:** a binary can get the same address twice; `compare` counts distinct addresses.
+
+# Stack walk probe
+
+`walkprobe.exe` runs an x86_64 program under a debugger, suspends its threads at random moments, and walks each stack twice: with mgwhelp's `StackWalk64`, and with `RtlVirtualUnwind`, the reference, which unwinds with `.pdata` alone, as exception handling does. It compares each frame's program counter and stack pointer. A walk that skips a caller usually still reaches the thread's start, so only the comparison finds it.
+
+The build makes it for x86_64, in `bin/`, and packages don't include it. Any program will do, preferably one busy in its own code for a while:
+
+```sh
+export WINEPREFIX=$PWD/build/probe/wine WINEDEBUG=-all
+wine build/x86_64-w64-mingw32-clang/bin/walkprobe.exe -t 45 -i 5 'C:\program\program.exe' arguments > walks.txt
+```
+
+It stops the program after `-n` rounds of samples (1000) or `-t` seconds (60). `-i` is the average time between rounds, in milliseconds (10), and `-s` the seed for the times. Runs still differ from each other, as the program's own timing does. To use Microsoft's DbgHelp, set `WINEDLLOVERRIDES=dbghelp,dbgcore=n,b`: with only `n`, a program without its own `dbghelp.dll` doesn't start.
+
+The report counts the walks of each class, groups those that aren't `ok` by the last function both walks agree on, and gives an example of each:
+
+| Class | Meaning |
+|---|---|
+| `ok` | Same frames, up to the thread's start |
+| `differs` | Different callers: look at these first |
+| `short` | Ours ended before the reference |
+| `long` | Ours went on past the thread's start |
+| `ref_lost` | The reference had no `.pdata` to go on with, and ours went on: Wine's Unix side, or assembly |
+| `both_lost` | Same frames, and both ended before the thread's start |
+
+To see why a walk differs, run it again with `MGWHELP_UNWIND=debug WINEDEBUG=-all,+debugstr`, and search the log for the example's program counter and stack pointer.
+
+- **The reference isn't always right:** it takes a function without `.pdata` for a leaf, whose return address is at the stack pointer, which isn't so in assembly such as `___chkstk_ms`.
+- **Threads that hadn't moved** since their last sample are skipped, so idle ones don't drown the others.
+- **i686** has no `.pdata`, so nothing to compare with.
