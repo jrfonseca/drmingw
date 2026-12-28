@@ -236,10 +236,8 @@ def base_name(name):
 
 
 def no_line(loc, ours):
-    if ours:
-        return loc.startswith('??')
-    m = re.match(r'^.*:(\d+)(?::\d+)?$', loc)
-    return loc.startswith('??') or (m is not None and int(m.group(1)) == 0)
+    l = norm_loc(loc, ours)
+    return l is None or l[1] == 0
 
 
 def explain(a, frames):
