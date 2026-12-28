@@ -36,6 +36,7 @@
 #include <string.h>
 
 #include <initializer_list>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,8 @@ void import_thunk(void);
 void import_thunk_return(void);
 void stale_register(void);
 #ifdef _WIN64
+void leaf(void);
+void stale_direct(void);
 void pdata_stale(void);
 void pdata_zero_bp(void);
 #endif
@@ -467,23 +470,21 @@ nullCallHandler(PEXCEPTION_POINTERS pExceptionInfo)
 }
 
 
-// Stopped at an import thunk, whose return address is after a call to it, and
-// not to where it jumps, below one that may be after a call to any function
+// Stopped at the start of a function, with the given words on the stack
 static void
-run_import_thunk(void)
+testStopped(const char *szTest, unwind_fn fn, std::initializer_list<UINT_PTR> words,
+            unwind_fn expected)
 {
     const SIZE_T size = 4096;
     void *pStack = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    UINT_PTR *pWords = (UINT_PTR *)pStack;
-    pWords[0] = (UINT_PTR)import_thunk_return;
-    pWords[1] = (UINT_PTR)stale_register;
+    std::copy(words.begin(), words.end(), (UINT_PTR *)pStack);
     CONTEXT Context;
     captureContext(&Context);
 #ifdef _WIN64
-    Context.Rip = (DWORD64)(UINT_PTR)import_thunk;
+    Context.Rip = (DWORD64)(UINT_PTR)fn;
     Context.Rsp = (DWORD64)(UINT_PTR)pStack;
 #else
-    Context.Eip = (DWORD)(UINT_PTR)import_thunk;
+    Context.Eip = (DWORD)(UINT_PTR)fn;
     Context.Esp = (DWORD)(UINT_PTR)pStack;
 #endif
     STACKFRAME64 StackFrame;
@@ -496,8 +497,8 @@ run_import_thunk(void)
         }
         pc = StackFrame.AddrPC.Offset;
     }
-    bool ok = pcs[1] == (UINT_PTR)import_thunk_return;
-    test_line(ok, "import_thunk: frames");
+    bool ok = pcs[1] == (UINT_PTR)expected;
+    test_line(ok, "%s: frames", szTest);
     if (!ok) {
         test_diagnostic("frame 1: %s", symbolName(pcs[1]).c_str());
     }
@@ -692,8 +693,15 @@ main(int argc, char **argv)
     testScan("fp_hotpatch", fp_hotpatch, {"fp_hotpatch"});
     run_scan_limit();
     run_scan_end();
-    run_import_thunk();
+    // The call before the return address is to the thunk, not to where it jumps
+    testStopped("import_thunk", import_thunk,
+                {(UINT_PTR)import_thunk_return, (UINT_PTR)stale_register}, import_thunk_return);
 #ifdef _WIN64
+    // Tail-called, so the call before the return address is to another function
+    testStopped("leaf_tail_called", leaf, {(UINT_PTR)stale_direct, (UINT_PTR)stale_register},
+                stale_direct);
+    // Not a leaf, but assembly without .pdata that pushed a register
+    testStopped("leaf_pushed", leaf, {3, (UINT_PTR)stale_register}, stale_register);
     // DbgHelp restores rbp from .pdata
     testScan("pdata_stale", pdata_stale, {"pdata_stale"}, CHECK_BP);
     testScan("pdata_zero_bp", pdata_zero_bp, {"pdata_stale", "pdata_zero_bp"}, CHECK_BP);

@@ -30,7 +30,9 @@
  * addresses that earlier calls left behind.  So the scan takes the first word
  * after a call to the function, or else the first after a call whose target
  * isn't known (through a register or vtable), or else the first after a call
- * to another function, as a function that was tail-called has.
+ * to another function, as a function that was tail-called has.  On x86_64, the
+ * word at the stack pointer goes before all these in the first frame, which
+ * should be a leaf's.
  */
 
 #include "scan_unwind.h"
@@ -381,6 +383,19 @@ scan_unwind_step(const scan_unwind_env *env, DWORD64 address, const dwarf_unwind
             OutputDebug("MGWHELP: unwind: scan: 0x%I64x: %s, stack 0x%I64x to 0x%I64x\n",
                         address, callee.has_code ? "function unknown" : "not in code", stack,
                         limit);
+        }
+    }
+
+    // On x86_64, a function without .pdata should be a leaf, so when a thread
+    // stops in one, the return address is at the stack pointer.  The call before
+    // it is to another function when this one was tail-called.
+    bool first_frame = regs->r[dwarf_unwind_pc(machine)] == address;
+    if (machine == DWARF_UNWIND_AMD64 && first_frame && callee.has_code &&
+        !has_frame_pointer_prologue(env, &callee)) {
+        DWORD64 ret;
+        if (read_word(env, stack, &ret) &&
+            check_candidate(env, &callee, stack, ret) != CANDIDATE_NONE) {
+            return take(env, regs, caller, stack, ret, "leaf");
         }
     }
 

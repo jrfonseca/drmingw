@@ -207,6 +207,7 @@ BEGIN(import_thunk)
 
 BEGIN(stale_sites)
     call SYM(scan_nofp)
+    .globl stale_direct
 stale_direct:
     call *__imp_GetTickCount(%rip)
 stale_import:
@@ -355,6 +356,11 @@ SYM(import_thunk_return):
 
 BEGIN(import_thunk)
     jmp *__imp_GetTickCount(%rip)
+
+// Without .pdata, as leaf functions are
+BEGIN(leaf)
+    xorl %eax, %eax
+    ret
 
 // With .pdata, but a word below its return address that a scan would take
 // for one, so that only DbgHelp's unwinding through .pdata gets it right
