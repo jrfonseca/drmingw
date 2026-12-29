@@ -47,7 +47,7 @@ nofp_inner(int n)
 {
     int a[16];
     for (int i = 0; i < 16; ++i) {
-        a[i] = rand() * n;
+        a[i] = rand() ^ n;
     }
     unwind_callback();
     nofp_sink += a[n & 15];
@@ -58,7 +58,7 @@ nofp_middle(int n)
 {
     int a[8];
     for (int i = 0; i < 8; ++i) {
-        a[i] = rand() + n;
+        a[i] = rand() ^ n;
     }
     nofp_inner(a[n & 7]);
     nofp_sink += a[1];
