@@ -139,3 +139,12 @@ MgwSymUnDName64(PIMAGEHLP_SYMBOL64 sym, PSTR UnDecName, DWORD UnDecNameLength);
 
 EXTERN_C BOOL WINAPI
 MgwSymUnDName(PIMAGEHLP_SYMBOL sym, PSTR UnDecName, DWORD UnDecNameLength);
+
+// How StackWalk64 finds the caller of each frame, for tools/probe
+#define MGW_UNWIND_DEFAULT 0
+#define MGW_UNWIND_DBGHELP 1 // Leave the whole walk to DbgHelp
+#define MGW_UNWIND_CFI 2     // Only DWARF call frame information
+#define MGW_UNWIND_SCAN 3    // Only the frame pointer, or a stack scan
+
+EXTERN_C void WINAPI
+MgwSetUnwindMode(DWORD Mode);

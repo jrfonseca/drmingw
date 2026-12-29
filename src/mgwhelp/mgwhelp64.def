@@ -11,6 +11,7 @@ EXPORTS
         SymLoadModuleExW = MgwSymLoadModuleExW
         UnDecorateSymbolName = MgwUnDecorateSymbolName
         UnDecorateSymbolNameW = MgwUnDecorateSymbolNameW
+	MgwSetUnwindMode
 
 	EnumDirTree
 	EnumDirTreeW

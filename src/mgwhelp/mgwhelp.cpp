@@ -1008,6 +1008,7 @@ struct mgwhelp_walk {
 
     unsigned index;
     dwarf_unwind_regs regs;
+    unsigned mode;
     bool debug;
 
     DWORD64 stack_base;
@@ -1466,7 +1467,7 @@ walk_unwind(struct mgwhelp_walk *walk,
     }
     walk_memory memory = {hProcess, ReadMemoryRoutine, walk->debug};
     dwarf_unwind_target target = {walk->machine, walk_read_memory, &memory, walk->debug};
-    if (module) {
+    if (module && walk->mode != MGW_UNWIND_SCAN) {
         switch (dwarf_unwind_step(&module->dwarf, &target, Offset, &walk->regs, &walk->caller)) {
         case DWARF_UNWIND_OK:
             walk->dbghelp_live = false;
@@ -1485,8 +1486,13 @@ walk_unwind(struct mgwhelp_walk *walk,
         }
     }
 
+    if (walk->mode == MGW_UNWIND_CFI) {
+        return false;
+    }
+
     // Modules DbgHelp chose a base for aren't in the process' memory
-    if (!module || (!module->Unmapped && !dbghelp_can_unwind(hProcess, module, Address, Offset, walk->debug))) {
+    if (!module || walk->mode == MGW_UNWIND_SCAN ||
+        (!module->Unmapped && !dbghelp_can_unwind(hProcess, module, Address, Offset, walk->debug))) {
         walk->dbghelp_live = false;
         walk_scan scan = {hProcess};
         scan_unwind_env env = {&target, &scan, walk_scan_code, walk_scan_function,
@@ -1503,6 +1509,10 @@ walk_unwind(struct mgwhelp_walk *walk,
         case DWARF_UNWIND_FAILED:
             break;
         }
+    }
+
+    if (walk->mode == MGW_UNWIND_SCAN) {
+        return false;
     }
 
     bool ok = walk_dbghelp(walk, hProcess, hThread, ReadMemoryRoutine, FunctionTableAccessRoutine,
@@ -1526,6 +1536,7 @@ walk_stack(struct mgwhelp_process *process,
            PFUNCTION_TABLE_ACCESS_ROUTINE64 FunctionTableAccessRoutine,
            PGET_MODULE_BASE_ROUTINE64 GetModuleBaseRoutine,
            PTRANSLATE_ADDRESS_ROUTINE64 TranslateAddress,
+           unsigned mode,
            bool debug)
 {
     if (!ReadMemoryRoutine) {
@@ -1552,6 +1563,7 @@ walk_stack(struct mgwhelp_process *process,
         walk->owner = StackFrame;
         walk->MachineType = MachineType;
         walk->machine = machine;
+        walk->mode = mode;
         walk->debug = debug;
         if (debug) {
             OutputDebug("MGWHELP: unwind: walk 0x%I64x: start, %s\n", (DWORD64)(UINT_PTR)walk,
@@ -1630,30 +1642,24 @@ walks_destroy(struct mgwhelp_process *process)
 }
 
 
-enum walk_mode {
-    WALK_OFF,
-    WALK_ON,
-    WALK_DEBUG,
-};
+static bool walk_debug = false;
 
-static walk_mode
+static unsigned
 walk_get_mode(void)
 {
     char value[16];
     DWORD length = GetEnvironmentVariableA("MGWHELP_UNWIND", value, sizeof value);
     if (length == 0 || length >= sizeof value) {
-        return WALK_ON;
+        return MGW_UNWIND_DEFAULT;
     }
     if (_stricmp(value, "false") == 0 || strcmp(value, "0") == 0) {
-        return WALK_OFF;
+        return MGW_UNWIND_DBGHELP;
     }
-    if (_stricmp(value, "debug") == 0) {
-        return WALK_DEBUG;
-    }
-    return WALK_ON;
+    walk_debug = _stricmp(value, "debug") == 0;
+    return MGW_UNWIND_DEFAULT;
 }
 
-static const walk_mode walk_mode_global = walk_get_mode();
+static unsigned walk_mode = walk_get_mode();
 
 #else
 
@@ -1678,21 +1684,20 @@ MgwStackWalk64(DWORD MachineType,
 {
 #if defined(__i386__) || defined(__x86_64__)
     struct mgwhelp_process *process = mgwhelp_process_lookup(hProcess);
-    walk_mode mode = process && ContextRecord ? walk_mode_global : WALK_OFF;
-    if (mode != WALK_OFF) {
-        bool debug = mode == WALK_DEBUG;
+    unsigned mode = process && ContextRecord ? walk_mode : MGW_UNWIND_DBGHELP;
+    if (mode != MGW_UNWIND_DBGHELP) {
         if (MachineType == IMAGE_FILE_MACHINE_I386) {
             return walk_stack(process, MachineType, DWARF_UNWIND_I386, hProcess, hThread,
                               StackFrame, ContextRecord, ReadMemoryRoutine,
                               FunctionTableAccessRoutine, GetModuleBaseRoutine, TranslateAddress,
-                              debug);
+                              mode, walk_debug);
         }
 #ifdef _WIN64
         if (MachineType == IMAGE_FILE_MACHINE_AMD64) {
             return walk_stack(process, MachineType, DWARF_UNWIND_AMD64, hProcess, hThread,
                               StackFrame, ContextRecord, ReadMemoryRoutine,
                               FunctionTableAccessRoutine, GetModuleBaseRoutine, TranslateAddress,
-                              debug);
+                              mode, walk_debug);
         }
 #endif
     }
@@ -1701,6 +1706,15 @@ MgwStackWalk64(DWORD MachineType,
     return StackWalk64(MachineType, hProcess, hThread, StackFrame, ContextRecord,
                        ReadMemoryRoutine, FunctionTableAccessRoutine, GetModuleBaseRoutine,
                        TranslateAddress);
+}
+
+
+void WINAPI
+MgwSetUnwindMode(DWORD Mode)
+{
+#if defined(__i386__) || defined(__x86_64__)
+    walk_mode = Mode;
+#endif
 }
 
 

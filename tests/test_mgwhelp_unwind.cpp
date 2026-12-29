@@ -733,6 +733,27 @@ main(int argc, char **argv)
     }
 #endif
 
+    // The ways that tools/probe picks, which only that of DbgHelp leaves to it
+    {
+        typedef void(WINAPI * PFN)(DWORD);
+        PFN pfnSetUnwindMode =
+            (PFN)GetProcAddress(GetModuleHandleW(L"mgwhelp"), "MgwSetUnwindMode");
+        test_line(pfnSetUnwindMode != NULL, "GetProcAddress(\"MgwSetUnwindMode\")");
+        for (DWORD mode : {1, 2, 3, 0}) {
+            if (!pfnSetUnwindMode) {
+                break;
+            }
+            pfnSetUnwindMode(mode);
+            CONTEXT Context;
+            RtlCaptureContext(&Context);
+            STACKFRAME64 StackFrame;
+            initFrame(&StackFrame, &Context);
+            ok = stackWalk(&StackFrame, &Context) &&
+                 (StackFrame.Reserved[0] == 0x4b4c4157574d474dULL) == (mode != 1);
+            test_line(ok, "MgwSetUnwindMode(%lu)", mode);
+        }
+    }
+
     // Left to DbgHelp: a process that mgwhelp doesn't know
     {
         HANDLE hOther = NULL;

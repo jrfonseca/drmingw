@@ -276,7 +276,8 @@ class ObjParser:
         for symbol in expected - exports:
             self.error(f'export {symbol} missing')
         for symbol in exports - expected:
-            if symbol.startswith('dwarf_'):
+            # MgwSetUnwindMode is for tools/probe
+            if symbol.startswith('dwarf_') or symbol == 'MgwSetUnwindMode':
                 continue
             self.error(f'spurious export {symbol}')
 
