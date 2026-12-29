@@ -77,7 +77,7 @@ Functions are compared without parameters or leading underscores; lines by file 
 
 `walkprobe.exe` runs a program under a debugger, suspends its threads at random moments, walks each stack with mgwhelp's `StackWalk64`, and compares the callers it finds with other ways of finding them. A walk that skips a caller usually still reaches the thread's start, so only a comparison finds it.
 
-The build makes it for x86_64 and i686, in `bin/`, each for programs of its own architecture, and packages don't include it. Any program will do, preferably one busy in its own code for a while:
+The x86_64 builds make it, in `bin/`, for x86_64 and i686 programs, and packages don't include it. There is no i686 build of it, as the debug information of a big program, such as Krita, doesn't fit in an i686 process. Any program will do, preferably one busy in its own code for a while:
 
 ```sh
 export WINEPREFIX=$PWD/build/probe/wine WINEDEBUG=-all
@@ -88,7 +88,7 @@ With `-d <folder>`, it writes a minidump for the first example of each mismatch,
 
 The report counts each class, groups those that aren't `ok` by the function whose caller is in question, and gives an example of each.
 
-## x86_64
+## x86_64 programs
 
 The reference is `RtlVirtualUnwind`, which unwinds with `.pdata` alone, as exception handling does. Each walk is of one class:
 
@@ -106,7 +106,7 @@ To see why a walk differs, run it again with `MGWHELP_UNWIND=debug WINEDEBUG=-al
 - **The reference isn't always right:** it takes a function without `.pdata` for a leaf, whose return address is at the stack pointer, which isn't so in assembly such as `___chkstk_ms`.
 - **Threads that hadn't moved** since their last sample are skipped, so idle ones don't drown the others.
 
-## i686
+## i686 programs
 
 There is no `.pdata`, so no reference. Instead, each frame of the walk is unwound again from the same registers by each of mgwhelp's ways alone (`MgwSetUnwindMode`): `cfi` (DWARF call frame information), `scan` (the frame pointer, or a stack scan) and `dbghelp`. The classes count frames: `scan/cfi differs` are those where the scan finds another caller than call frame information does.
 
@@ -124,4 +124,6 @@ Neither side is always right: call frame information can be wrong, notably in Wi
 tools/probe/walkdumps.py dumps $WINEPREFIX/drive_c/program
 ```
 
-It walks the minidumps that `-d` wrote with llvm-mingw's lldb, and prints the frames from the one in question on, and the code up to it. lldb reads instructions where there's no unwind information, but it isn't a reference: without the function's start, as in stripped modules and in PDBs without debug information, it follows the frame pointer, and it takes some registers for frame pointers that aren't. Give it the program's folders, or it won't find the code. It takes about 40 s for 40 minidumps of Krita.
+For i686 programs, `walkprobe` writes the minidumps itself, with only the thread in question, as `MiniDumpWriteDump` describes them as x86_64 ones when an x86_64 program calls it.
+
+`walkdumps.py` walks the minidumps that `-d` wrote with llvm-mingw's lldb, and prints the frames from the one in question on, and the code up to it. lldb reads instructions where there's no unwind information, but it isn't a reference: without the function's start, as in stripped modules and in PDBs without debug information, it follows the frame pointer, and it takes some registers for frame pointers that aren't. Give it the program's folders, or it won't find the code. It takes about 40 s for 40 minidumps of Krita.

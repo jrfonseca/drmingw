@@ -24,16 +24,15 @@
  */
 
 /*
- * Probes stack walks in other programs: runs one of its own architecture under a
- * debugger, suspends its threads at random moments, and walks each stack with
- * mgwhelp's StackWalk64.
+ * Probes stack walks in other programs: runs one under a debugger, suspends its
+ * threads at random moments, and walks each stack with mgwhelp's StackWalk64.
  *
- * On x86_64, it compares each walk with RtlVirtualUnwind's, which unwinds with
- * .pdata alone, as exception handling does.  It reads memory directly, so it's
- * given copies of the stack and the modules.
+ * For x86_64 programs, it compares each walk with RtlVirtualUnwind's, which
+ * unwinds with .pdata alone, as exception handling does.  It reads memory
+ * directly, so it's given copies of the stack and the modules.
  *
- * i686 has no .pdata, so there it unwinds each frame of the walk again, by each
- * of mgwhelp's ways alone, and compares those.
+ * i686 has no .pdata, so for its programs it unwinds each frame of the walk
+ * again, by each of mgwhelp's ways alone, and compares those.
  *
  * See tools/probe/README.md.
  */
@@ -55,6 +54,10 @@
 
 #include "mgwhelp.h"
 
+#ifndef STATUS_WX86_BREAKPOINT
+#define STATUS_WX86_BREAKPOINT ((DWORD)0x4000001F)
+#endif
+
 
 static const unsigned MAX_FRAMES = 512;
 
@@ -67,15 +70,15 @@ static const size_t MAX_DUMPS = 40;
 
 struct Module {
     std::string name;
+    std::wstring path;
+    WORD machine = 0;
     HANDLE hFile = nullptr;
     DWORD64 base = 0;
     DWORD size = 0;
-#ifdef _WIN64
     // Copied on first use
     BYTE *image = nullptr;
     const RUNTIME_FUNCTION *functions = nullptr;
     size_t function_count = 0;
-#endif
 };
 
 struct Thread {
@@ -94,20 +97,10 @@ struct Group {
     std::string example;
 };
 
-#ifdef _WIN64
-static const DWORD MACHINE = IMAGE_FILE_MACHINE_AMD64;
-#define CONTEXT_PC Rip
-#define CONTEXT_SP Rsp
-#define CONTEXT_FP Rbp
-#else
-static const DWORD MACHINE = IMAGE_FILE_MACHINE_I386;
-#define CONTEXT_PC Eip
-#define CONTEXT_SP Esp
-#define CONTEXT_FP Ebp
-#endif
-
 static HANDLE g_hProcess;
 static DWORD g_dwProcessId;
+// Whether the program is i686
+static BOOL g_bWow64;
 static std::wstring g_dumpDir;
 static std::map<DWORD64, Module> g_modules;
 static std::map<DWORD, Thread> g_threads;
@@ -153,6 +146,7 @@ addModule(HANDLE hFile, LPVOID lpBase)
     IMAGE_NT_HEADERS nt;
     if (readMemory(module.base, &dos, sizeof dos) &&
         readMemory(module.base + dos.e_lfanew, &nt, sizeof nt)) {
+        module.machine = nt.FileHeader.Machine;
         module.size = nt.OptionalHeader.SizeOfImage;
     }
 
@@ -165,6 +159,7 @@ addModule(HANDLE hFile, LPVOID lpBase)
     const wchar_t *sep = wcsrchr(path, L'\\');
     WideCharToMultiByte(CP_UTF8, 0, sep ? sep + 1 : path, -1, name, sizeof name, nullptr, nullptr);
     module.name = name;
+    module.path = path;
 
     if (!SymLoadModuleExW(g_hProcess, hFile, path[0] ? path : nullptr, nullptr, module.base,
                           module.size, nullptr, 0) &&
@@ -183,19 +178,15 @@ removeModule(LPVOID lpBase)
         return;
     }
     SymUnloadModule64(g_hProcess, it->first);
-#ifdef _WIN64
     if (it->second.image) {
         VirtualFree(it->second.image, 0, MEM_RELEASE);
     }
-#endif
     if (it->second.hFile) {
         CloseHandle(it->second.hFile);
     }
     g_modules.erase(it);
 }
 
-
-#ifdef _WIN64
 
 static bool
 copyImage(Module &module)
@@ -252,8 +243,6 @@ findFunction(const Module &module, DWORD64 pc)
     return rva < it->EndAddress ? it : nullptr;
 }
 
-#endif
-
 
 static std::string
 describe(const Frame &frame, bool first)
@@ -285,34 +274,58 @@ describe(const Frame &frame, bool first)
 }
 
 
-static void
-initFrame(STACKFRAME64 *frame, const CONTEXT *context)
+struct Registers {
+    DWORD machine;
+    DWORD64 pc;
+    DWORD64 sp;
+    DWORD64 fp;
+};
+
+static Registers
+registers(const CONTEXT &context)
 {
+    return {IMAGE_FILE_MACHINE_AMD64, context.Rip, context.Rsp, context.Rbp};
+}
+
+static Registers
+registers(const WOW64_CONTEXT &context)
+{
+    return {IMAGE_FILE_MACHINE_I386, context.Eip, context.Esp, context.Ebp};
+}
+
+
+template <class Context>
+static void
+initFrame(STACKFRAME64 *frame, const Context &context)
+{
+    Registers regs = registers(context);
     memset(frame, 0, sizeof *frame);
-    frame->AddrPC.Offset = context->CONTEXT_PC;
+    frame->AddrPC.Offset = regs.pc;
     frame->AddrPC.Mode = AddrModeFlat;
-    frame->AddrStack.Offset = context->CONTEXT_SP;
+    frame->AddrStack.Offset = regs.sp;
     frame->AddrStack.Mode = AddrModeFlat;
-    frame->AddrFrame.Offset = context->CONTEXT_FP;
+    frame->AddrFrame.Offset = regs.fp;
     frame->AddrFrame.Mode = AddrModeFlat;
 }
 
 
+template <class Context>
 static bool
-stackWalk(HANDLE hThread, STACKFRAME64 *frame, CONTEXT *context)
+stackWalk(HANDLE hThread, STACKFRAME64 *frame, Context *context)
 {
-    return StackWalk64(MACHINE, g_hProcess, hThread, frame, context, nullptr,
+    return StackWalk64(registers(*context).machine, g_hProcess, hThread, frame, context, nullptr,
                        SymFunctionTableAccess64, SymGetModuleBase64, nullptr);
 }
 
 
 // The registers of each frame go to contexts, if given
+template <class Context>
 static std::vector<Frame>
-walkOurs(HANDLE hThread, CONTEXT context, std::vector<CONTEXT> *contexts)
+walkOurs(HANDLE hThread, Context context, std::vector<Context> *contexts = nullptr)
 {
     std::vector<Frame> frames;
     STACKFRAME64 frame;
-    initFrame(&frame, &context);
+    initFrame(&frame, context);
     while (frames.size() < MAX_FRAMES && stackWalk(hThread, &frame, &context)) {
         frames.push_back({frame.AddrPC.Offset, frame.AddrStack.Offset});
         if (contexts) {
@@ -373,12 +386,106 @@ stackBase(HANDLE hThread)
         LONG Priority;
         LONG BasePriority;
     } info;
-    NT_TIB tib;
-    if (!pfn || pfn(hThread, 0 /* ThreadBasicInformation */, &info, sizeof info, nullptr) < 0 ||
-        !readMemory((DWORD_PTR)info.TebBaseAddress, &tib, sizeof tib)) {
+    if (!pfn || pfn(hThread, 0 /* ThreadBasicInformation */, &info, sizeof info, nullptr) < 0) {
         return 0;
     }
-    return (DWORD_PTR)tib.StackBase;
+    DWORD_PTR teb = (DWORD_PTR)info.TebBaseAddress;
+    if (g_bWow64) {
+        // The 32-bit TEB follows the 64-bit one
+        NT_TIB32 tib;
+        return readMemory(teb + 0x2000, &tib, sizeof tib) ? tib.StackBase : 0;
+    }
+    NT_TIB tib;
+    return readMemory(teb, &tib, sizeof tib) ? (DWORD_PTR)tib.StackBase : 0;
+}
+
+
+// MiniDumpWriteDump describes an i686 program as an x86_64 one when its caller
+// is, so this writes what lldb needs to walk one thread
+static bool
+writeWow64Dump(HANDLE hFile, HANDLE hThread)
+{
+    WOW64_CONTEXT context;
+    memset(&context, 0, sizeof context);
+    context.ContextFlags = WOW64_CONTEXT_ALL;
+    DWORD64 base = stackBase(hThread);
+    if (!Wow64GetThreadContext(hThread, &context) || context.Esp >= base) {
+        return false;
+    }
+    std::vector<BYTE> stack((size_t)(base - context.Esp));
+    if (!readMemory(context.Esp, stack.data(), stack.size())) {
+        return false;
+    }
+
+    std::vector<BYTE> file;
+    auto append = [&file](const void *data, size_t size) {
+        RVA rva = (RVA)file.size();
+        file.insert(file.end(), (const BYTE *)data, (const BYTE *)data + size);
+        return rva;
+    };
+
+    MINIDUMP_HEADER header = {};
+    MINIDUMP_DIRECTORY directory[4] = {};
+    header.Signature = 0x504d444d; // MINIDUMP_SIGNATURE, of which GCC warns
+    header.Version = MINIDUMP_VERSION;
+    header.NumberOfStreams = _countof(directory);
+    header.StreamDirectoryRva = sizeof header;
+    append(&header, sizeof header);
+    append(directory, sizeof directory);
+    size_t stream = 0;
+    auto addStream = [&](ULONG32 type, const std::vector<BYTE> &data) {
+        directory[stream].StreamType = type;
+        directory[stream].Location.DataSize = (ULONG32)data.size();
+        directory[stream++].Location.Rva = append(data.data(), data.size());
+    };
+    // A count, followed by the elements
+    auto addList = [&](ULONG32 type, const void *elements, size_t size, ULONG32 count) {
+        std::vector<BYTE> data((const BYTE *)&count, (const BYTE *)(&count + 1));
+        data.insert(data.end(), (const BYTE *)elements, (const BYTE *)elements + size);
+        addStream(type, data);
+    };
+    auto addString = [&](const std::wstring &string) {
+        ULONG32 size = (ULONG32)(string.size() * sizeof(wchar_t));
+        RVA rva = append(&size, sizeof size);
+        append(string.c_str(), size + sizeof(wchar_t));
+        return rva;
+    };
+
+    MINIDUMP_SYSTEM_INFO system = {};
+    system.ProcessorArchitecture = PROCESSOR_ARCHITECTURE_INTEL;
+    system.NumberOfProcessors = 1;
+    system.MajorVersion = 10;
+    system.PlatformId = VER_PLATFORM_WIN32_NT;
+    system.CSDVersionRva = addString(L"");
+    const BYTE *bytes = (const BYTE *)&system;
+    addStream(SystemInfoStream, std::vector<BYTE>(bytes, bytes + sizeof system));
+
+    MINIDUMP_THREAD thread = {};
+    thread.ThreadId = GetThreadId(hThread);
+    thread.Stack.StartOfMemoryRange = context.Esp;
+    thread.Stack.Memory.DataSize = (ULONG32)stack.size();
+    thread.Stack.Memory.Rva = append(stack.data(), stack.size());
+    thread.ThreadContext.DataSize = sizeof context;
+    thread.ThreadContext.Rva = append(&context, sizeof context);
+    addList(ThreadListStream, &thread, sizeof thread, 1);
+    addList(MemoryListStream, &thread.Stack, sizeof thread.Stack, 1);
+
+    std::vector<MINIDUMP_MODULE> modules;
+    for (const auto &it : g_modules) {
+        if (it.second.machine == IMAGE_FILE_MACHINE_I386) {
+            MINIDUMP_MODULE module = {};
+            module.BaseOfImage = it.second.base;
+            module.SizeOfImage = it.second.size;
+            module.ModuleNameRva = addString(it.second.path);
+            modules.push_back(module);
+        }
+    }
+    addList(ModuleListStream, modules.data(), modules.size() * sizeof modules[0],
+            (ULONG32)modules.size());
+
+    memcpy(file.data() + sizeof header, directory, sizeof directory);
+    DWORD written;
+    return WriteFile(hFile, file.data(), (DWORD)file.size(), &written, nullptr);
 }
 
 
@@ -395,8 +502,9 @@ writeDump(HANDLE hThread, DWORD64 pc)
     if (hFile == INVALID_HANDLE_VALUE) {
         return "    failed to create a minidump\n";
     }
-    BOOL ok = MiniDumpWriteDump(g_hProcess, g_dwProcessId, hFile, MiniDumpNormal, nullptr, nullptr,
-                                nullptr);
+    BOOL ok = g_bWow64 ? writeWow64Dump(hFile, hThread)
+                       : MiniDumpWriteDump(g_hProcess, g_dwProcessId, hFile, MiniDumpNormal,
+                                           nullptr, nullptr, nullptr);
     CloseHandle(hFile);
     char text[96];
     snprintf(text, sizeof text, ok ? "    minidump: %ls\n" : "    failed to write %ls\n", name + 1);
@@ -424,8 +532,6 @@ addGroup(const std::string &cls, std::string function, const std::string &exampl
 }
 
 
-#ifndef _WIN64
-
 static void
 setUnwindMode(DWORD mode)
 {
@@ -435,10 +541,6 @@ setUnwindMode(DWORD mode)
     pfn(mode);
 }
 
-#endif
-
-
-#ifdef _WIN64
 
 enum RefEnd {
     REF_COMPLETE, // reached the thread's start
@@ -566,7 +668,7 @@ compareThread(HANDLE hThread, const CONTEXT &context, const StackCopy &stack)
 {
     RefEnd end;
     std::vector<Frame> ref = walkReference(context, stack, &end);
-    std::vector<Frame> ours = walkOurs(hThread, context, nullptr);
+    std::vector<Frame> ours = walkOurs(hThread, context);
     if (stack.changed()) {
         ++g_moved;
         return;
@@ -581,16 +683,15 @@ compareThread(HANDLE hThread, const CONTEXT &context, const StackCopy &stack)
     compareWalks(hThread, ours, ref, end);
 }
 
-#else
 
 // The caller of the frame with the given registers, found by one way alone
 static bool
-unwindFrame(HANDLE hThread, CONTEXT context, DWORD mode, Frame *caller)
+unwindFrame(HANDLE hThread, WOW64_CONTEXT context, DWORD mode, Frame *caller)
 {
     // Always the same, so that mgwhelp frees the walk before
     static STACKFRAME64 frame;
     setUnwindMode(mode);
-    initFrame(&frame, &context);
+    initFrame(&frame, context);
     bool ok = stackWalk(hThread, &frame, &context) && stackWalk(hThread, &frame, &context) &&
               frame.AddrPC.Offset != 0;
     setUnwindMode(MGW_UNWIND_DEFAULT);
@@ -614,9 +715,9 @@ formatCaller(const char *how, bool ok, const Frame &caller)
 
 
 static void
-compareThread(HANDLE hThread, const CONTEXT &context, const StackCopy &stack)
+compareThread(HANDLE hThread, const WOW64_CONTEXT &context, const StackCopy &stack)
 {
-    std::vector<CONTEXT> contexts;
+    std::vector<WOW64_CONTEXT> contexts;
     std::vector<Frame> frames = walkOurs(hThread, context, &contexts);
 
     struct Callers {
@@ -695,31 +796,45 @@ compareThread(HANDLE hThread, const CONTEXT &context, const StackCopy &stack)
     }
 }
 
-#endif
+
+static BOOL
+getContext(HANDLE hThread, CONTEXT *context)
+{
+    context->ContextFlags = CONTEXT_FULL;
+    return GetThreadContext(hThread, context);
+}
+
+static BOOL
+getContext(HANDLE hThread, WOW64_CONTEXT *context)
+{
+    context->ContextFlags = WOW64_CONTEXT_FULL;
+    return Wow64GetThreadContext(hThread, context);
+}
 
 
+template <class Context>
 static void
 sampleThread(Thread &thread)
 {
-    CONTEXT context;
+    Context context;
     memset(&context, 0, sizeof context);
-    context.ContextFlags = CONTEXT_FULL;
-    if (!GetThreadContext(thread.hThread, &context)) {
+    if (!getContext(thread.hThread, &context)) {
         return;
     }
-    if (context.CONTEXT_PC == thread.last_pc && context.CONTEXT_SP == thread.last_sp) {
+    Registers regs = registers(context);
+    if (regs.pc == thread.last_pc && regs.sp == thread.last_sp) {
         ++g_unchanged;
         return;
     }
-    thread.last_pc = context.CONTEXT_PC;
-    thread.last_sp = context.CONTEXT_SP;
+    thread.last_pc = regs.pc;
+    thread.last_sp = regs.sp;
 
     DWORD64 base = stackBase(thread.hThread);
-    if (context.CONTEXT_SP >= base || base - context.CONTEXT_SP > 256ULL * 1024 * 1024) {
+    if (regs.sp >= base || base - regs.sp > 256ULL * 1024 * 1024) {
         ++g_other_stack;
         return;
     }
-    StackCopy stack(context.CONTEXT_SP, base);
+    StackCopy stack(regs.sp, base);
     if (!stack.ok) {
         ++g_other_stack;
         return;
@@ -738,7 +853,11 @@ sample(void)
         }
     }
     for (Thread *thread : suspended) {
-        sampleThread(*thread);
+        if (g_bWow64) {
+            sampleThread<WOW64_CONTEXT>(*thread);
+        } else {
+            sampleThread<CONTEXT>(*thread);
+        }
     }
     for (Thread *thread : suspended) {
         ResumeThread(thread->hThread);
@@ -859,15 +978,7 @@ wmain(int argc, wchar_t **argv)
     g_hProcess = pi.hProcess;
     g_dwProcessId = pi.dwProcessId;
 
-    BOOL wow64 = FALSE;
-    BOOL self_wow64 = FALSE;
-    IsWow64Process(g_hProcess, &wow64);
-    IsWow64Process(GetCurrentProcess(), &self_wow64);
-    if (wow64 != self_wow64) {
-        fprintf(stderr, "walkprobe: error: the program is of another architecture\n");
-        TerminateProcess(g_hProcess, 1);
-        return 1;
-    }
+    IsWow64Process(g_hProcess, &g_bWow64);
 
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
     if (!SymInitializeW(g_hProcess, L"", FALSE)) {
@@ -882,6 +993,7 @@ wmain(int argc, wchar_t **argv)
     ULONGLONG next = start + delay(random);
     unsigned rounds = 0;
     bool breakpoint = false;
+    bool wx86_breakpoint = false;
     bool exited = false;
     DWORD exit_code = 0;
     while (!exited && rounds < max_rounds && GetTickCount64() - start < max_seconds * 1000ULL) {
@@ -919,10 +1031,17 @@ wmain(int argc, wchar_t **argv)
             removeModule(event.u.UnloadDll.lpBaseOfDll);
             break;
         case EXCEPTION_DEBUG_EVENT:
-            if (event.u.Exception.ExceptionRecord.ExceptionCode == EXCEPTION_BREAKPOINT &&
-                !breakpoint) {
+            // The loader's.  On Windows, an i686 program has one of each.
+            switch (event.u.Exception.ExceptionRecord.ExceptionCode) {
+            case EXCEPTION_BREAKPOINT:
+                status = breakpoint ? DBG_EXCEPTION_NOT_HANDLED : DBG_CONTINUE;
                 breakpoint = true;
-            } else {
+                break;
+            case STATUS_WX86_BREAKPOINT:
+                status = wx86_breakpoint ? DBG_EXCEPTION_NOT_HANDLED : DBG_CONTINUE;
+                breakpoint = wx86_breakpoint = true;
+                break;
+            default:
                 status = DBG_EXCEPTION_NOT_HANDLED;
             }
             break;
