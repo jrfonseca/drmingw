@@ -37,6 +37,7 @@
  * See tools/probe/README.md.
  */
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -901,7 +902,7 @@ static void
 usage(void)
 {
     fprintf(stderr, "usage: walkprobe [options] program [arguments]\n"
-                    "  -n ROUNDS    stop after this many rounds of samples (default: 1000)\n"
+                    "  -n ROUNDS    stop after this many rounds of samples (default: no limit)\n"
                     "  -t SECONDS   stop after this long (default: 60)\n"
                     "  -i MS        average time between rounds (default: 10)\n"
                     "  -s SEED      random seed for the times (default: 1)\n"
@@ -930,7 +931,7 @@ quoteArgument(const wchar_t *arg)
 int
 wmain(int argc, wchar_t **argv)
 {
-    unsigned max_rounds = 1000;
+    unsigned max_rounds = UINT_MAX;
     unsigned max_seconds = 60;
     unsigned interval = 10;
     unsigned seed = 1;

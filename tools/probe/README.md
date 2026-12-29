@@ -84,7 +84,7 @@ export WINEPREFIX=$PWD/build/probe/wine WINEDEBUG=-all
 wine build/x86_64-w64-mingw32-clang/bin/walkprobe.exe -t 45 -i 5 'C:\program\program.exe' arguments > walks.txt
 ```
 
-With `-d <folder>`, it writes a minidump for the first example of each mismatch, up to 40 (see lldb below). It stops the program after `-n` rounds of samples (1000) or `-t` seconds (60). `-i` is the average time between rounds, in milliseconds (10), and `-s` the seed for the times. Runs still differ from each other, as the program's own timing does. To use Microsoft's DbgHelp, set `WINEDLLOVERRIDES=dbghelp,dbgcore=n,b`: with only `n`, a program without its own `dbghelp.dll` doesn't start.
+With `-d <folder>`, it writes a minidump for the first example of each mismatch, up to 40 (see lldb below). It stops the program after `-t` seconds (60), or `-n` rounds of samples if given. `-i` is the average time between rounds, in milliseconds (10), and `-s` the seed for the times. Runs still differ from each other, as the program's own timing does. To use Microsoft's DbgHelp, set `WINEDLLOVERRIDES=dbghelp,dbgcore=n,b`: with only `n`, a program without its own `dbghelp.dll` doesn't start. Use it for i686 programs with PDBs, as Wine's `StackWalk64` can crash the probe on those without frame data.
 
 The report counts each class, groups those that aren't `ok` by the function whose caller is in question, and gives an example of each.
 
