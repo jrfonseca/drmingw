@@ -97,10 +97,10 @@ if (TEST_APPS_WINE_VERSION AND TEST_APPS_WINE_VERSION VERSION_LESS 11.16 AND
 endif ()
 set (TEST_APPS_WINE_LA57_PDB_X86_64_DISABLED unwind_mixed)
 
-# Only on x86: on x86_64, unwind_noinfo has no .pdata for its own functions,
-# so can't dispatch its own exception, as ntdll faults unwinding it before any
+# Only on x86: on x86_64, these have no .pdata for their own functions, so
+# can't dispatch their own exception, as ntdll faults unwinding it before any
 # debugger sees the crash; and on ARM64, mgwhelp leaves walks to DbgHelp.
-set (TEST_APPS_X86_ONLY unwind_noinfo)
+set (TEST_APPS_X86_ONLY unwind_noinfo unwind_pdb_noinfo)
 
 set (TEST_APPS_AEDEBUG_CHILDREN)
 
@@ -164,8 +164,8 @@ foreach (TEST_APPS_DIR IN LISTS TEST_APPS_DIRS)
     if (TEST_APPS_ARCH STREQUAL "x86_64")
         file (GLOB TEST_APPS_PE_FILES "${TEST_APPS_DIR}/*.exe" "${TEST_APPS_DIR}/*.dll")
         set (TEST_APPS_NOINFO_FILES ${TEST_APPS_PE_FILES})
-        list (FILTER TEST_APPS_PE_FILES EXCLUDE REGEX "/unwind_noinfo\\.exe$")
-        list (FILTER TEST_APPS_NOINFO_FILES INCLUDE REGEX "/unwind_noinfo\\.exe$")
+        list (FILTER TEST_APPS_PE_FILES EXCLUDE REGEX "/unwind_(pdb_)?noinfo\\.exe$")
+        list (FILTER TEST_APPS_NOINFO_FILES INCLUDE REGEX "/unwind_(pdb_)?noinfo\\.exe$")
         add_test (
             NAME apps/${TEST_APPS_BUILD}/check_pdata
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_pdata.py

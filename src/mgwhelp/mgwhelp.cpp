@@ -1217,7 +1217,13 @@ static bool
 dbghelp_can_unwind(HANDLE hProcess, struct mgwhelp_module *module, DWORD64 Address,
                    DWORD64 Offset, bool debug)
 {
-    return module_has_pdb(hProcess, module, Address, debug) || pe_has_runtime_function(module, Offset);
+    if (!module_has_pdb(hProcess, module, Address, debug)) {
+        return pe_has_runtime_function(module, Offset);
+    }
+    // On i386, code compiled without debug information has no frame data in the
+    // PDB, and DbgHelp then guesses, skipping frames
+    return pe_nt_headers(module)->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
+           SymFunctionTableAccess64(hProcess, Address);
 }
 
 
@@ -1514,6 +1520,9 @@ walk_unwind(struct mgwhelp_walk *walk,
             }
             return walk->caller.r[dwarf_unwind_pc(walk->machine)] != 0;
         case DWARF_UNWIND_END:
+            if (module && module_has_pdb(hProcess, module, Address, walk->debug)) {
+                break;
+            }
             return false;
         case DWARF_UNWIND_NO_FDE:
         case DWARF_UNWIND_FAILED:

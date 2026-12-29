@@ -470,6 +470,13 @@ if (MINGW)
     set_property (TARGET unwind_noinfo PROPERTY COMPILE_OPTIONS -O2 -fomit-frame-pointer
         -fno-optimize-sibling-calls -fno-asynchronous-unwind-tables -fno-unwind-tables -g0)
     set_property (TARGET unwind_noinfo PROPERTY LINK_OPTIONS -Wl,-S)
+
+    # The same with a PDB, which has names, but no frame data for this code
+    if (APPS_PDB)
+        add_test_executable (unwind_pdb_noinfo unwind_nofp.c)
+        set_property (TARGET unwind_pdb_noinfo PROPERTY COMPILE_OPTIONS -O2 -fomit-frame-pointer
+            -fno-optimize-sibling-calls -fno-asynchronous-unwind-tables -fno-unwind-tables -g0)
+    endif ()
 endif ()
 
 # Modules with DWARF and modules with PDBs, whose frames unwind_mixed.c
