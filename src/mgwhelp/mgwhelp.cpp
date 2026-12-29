@@ -1485,8 +1485,14 @@ walk_unwind(struct mgwhelp_walk *walk,
             // the return address
             BYTE code;
             DWORD64 ret = walk->caller.r[dwarf_unwind_pc(walk->machine)];
-            if (walk->mode == MGW_UNWIND_CFI || ret == 0 ||
-                walk_read_memory(&memory, ret, &code, sizeof code)) {
+            // A scan can't tell which registers the function changed, so the
+            // rules may use a wrong one, and leave the stack
+            unsigned sp = dwarf_unwind_sp(walk->machine);
+            bool off_stack = walk->regs.r[sp] < walk->stack_base &&
+                             walk->caller.r[sp] > walk->stack_base;
+            if (walk->mode == MGW_UNWIND_CFI ||
+                (!off_stack &&
+                 (ret == 0 || walk_read_memory(&memory, ret, &code, sizeof code)))) {
                 return true;
             }
             break;

@@ -87,6 +87,7 @@ void unwind_driver_df(unwind_fn fn);
 UNWIND_CASES(DECLARE_CASE)
 #ifndef _WIN64
 DECLARE_CASE(cfi_esi_cfa)
+DECLARE_CASE(cfi_ebp_cfa)
 #endif
 
 void nofp_outer(int n);
@@ -659,6 +660,7 @@ main(int argc, char **argv)
         // ebx is known again, once cfi_mixed's rules restore it
         {"cfi_mixed", cfi_mixed_eh, cfi_mixed_df, {"nocfi_inner", "cfi_mixed"}, CHECK_BX},
         {"cfi_esi_cfa", cfi_esi_cfa_eh, cfi_esi_cfa_df, {"nocfi_esi", "cfi_esi_cfa"}, 0},
+        {"cfi_ebp_cfa", cfi_ebp_cfa_eh, cfi_ebp_cfa_df, {"nocfi_ebp", "cfi_ebp_cfa"}, 0},
 #endif
         FALLBACK_CASE(cfi_underflow)
         FALLBACK_CASE(cfi_binary_underflow)

@@ -374,6 +374,37 @@ BEGIN(nocfi_esi)
     popl %ebp
     ret
 
+// CFA: ebp + 8, but a scan of its callee can't tell that it changed ebp
+BEGIN(cfi_ebp_cfa)
+    .cfi_startproc
+    pushl %ebp
+    .cfi_adjust_cfa_offset 4
+    .cfi_offset %ebp, -8
+    movl %esp, %ebp
+    .cfi_def_cfa %ebp, 8
+    call FN(nocfi_ebp)
+    popl %ebp
+    .cfi_def_cfa %esp, 4
+    .cfi_restore %ebp
+    ret
+    .cfi_endproc
+
+// Leaves ebp outside the stack, where a CFA from it finds what may be a return
+// address
+BEGIN(nocfi_ebp)
+    pushl %ebp
+    movl $bogus_frame, %ebp
+    call SYM(unwind_callback)
+    popl %ebp
+    ret
+
+    .data
+    .p2align 2
+bogus_frame:
+    .long CLOBBER
+    .long SYM(unwind_callback)
+    .text
+
 #elif defined(__x86_64__)
 
 BEGIN(unwind_driver)
