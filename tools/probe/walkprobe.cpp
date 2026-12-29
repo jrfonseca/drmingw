@@ -577,13 +577,16 @@ walkReference(CONTEXT context, const StackCopy &stack, RefEnd *end)
             continue;
         }
 
-        // The frame register points to the stack too, if set already
+        // The frame register points to the stack too, if set already.  If not,
+        // RtlVirtualUnwind may still read through it, so give it an address
+        // that can be read.
         const BYTE *info = module->image + function->UnwindData;
         unsigned frame_register = function->UnwindData & 1 ? 0 : info[3] & 0xf;
         DWORD64 *registers = &context.Rax;
+        // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound)
+        DWORD64 frame = registers[frame_register];
         if (frame_register) {
-            // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound)
-            registers[frame_register] += stack.delta;
+            registers[frame_register] = (stack.contains(frame) ? frame : context.Rsp) + stack.delta;
         }
         context.Rsp += stack.delta;
 
@@ -597,7 +600,7 @@ walkReference(CONTEXT context, const StackCopy &stack, RefEnd *end)
                          &establisher, &pointers);
 
         if (frame_register && !pointers.IntegerContext[frame_register]) {
-            registers[frame_register] -= stack.delta;
+            registers[frame_register] = frame;
         }
         // Unless an exception's machine frame restored it
         if (stack.containsLocal(context.Rsp)) {
