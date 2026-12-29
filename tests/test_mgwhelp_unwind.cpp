@@ -79,6 +79,7 @@ void unwind_driver_df(unwind_fn fn);
     X(cfi_volatile_cfa) \
     X(cfi_ra_unknown) \
     X(cfi_ra_same) \
+    X(cfi_ra_bogus) \
     X(nocfi) \
     X(cfi_mixed)
 
@@ -665,6 +666,7 @@ main(int argc, char **argv)
         FALLBACK_CASE(cfi_volatile_cfa)
         FALLBACK_CASE(cfi_ra_unknown)
         FALLBACK_CASE(cfi_ra_same)
+        FALLBACK_CASE(cfi_ra_bogus)
     };
     for (const AsmCase &c : cases) {
         testAsm(c, false);

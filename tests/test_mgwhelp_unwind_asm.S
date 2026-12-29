@@ -303,6 +303,8 @@ FALLBACK(cfi_volatile_cfa, .cfi_def_cfa %eax, 8)
 FALLBACK(cfi_ra_unknown, .cfi_register 8, 0)
 // Return address: same_value
 FALLBACK(cfi_ra_same, .cfi_same_value 8)
+// Return address: val_expression(DW_OP_lit4), which is no address
+FALLBACK(cfi_ra_bogus, .cfi_escape 0x16, 0x08, 0x01, 0x34)
 
 // No call frame information, so it's unwound through ebp
 BEGIN(nocfi)
@@ -656,6 +658,8 @@ FALLBACK(cfi_volatile_cfa, .cfi_def_cfa %rax, 8)
 FALLBACK(cfi_ra_unknown, .cfi_return_column 16; .cfi_register 16, 0)
 // Return address: same_value
 FALLBACK(cfi_ra_same, .cfi_return_column 16; .cfi_same_value 16)
+// Return address: val_expression(DW_OP_lit4), which is no address
+FALLBACK(cfi_ra_bogus, .cfi_return_column 16; .cfi_escape 0x16, 0x10, 0x01, 0x34)
 
 // No call frame information, so DbgHelp unwinds it, through .pdata
 BEGIN(nocfi)

@@ -1469,12 +1469,22 @@ walk_unwind(struct mgwhelp_walk *walk,
     dwarf_unwind_target target = {walk->machine, walk_read_memory, &memory, walk->debug};
     if (module && walk->mode != MGW_UNWIND_SCAN) {
         switch (dwarf_unwind_step(&module->dwarf, &target, Offset, &walk->regs, &walk->caller)) {
-        case DWARF_UNWIND_OK:
+        case DWARF_UNWIND_OK: {
             walk->dbghelp_live = false;
             if (walk->debug) {
                 dwarf_unwind_log_regs(walk->machine, "cfi: caller", &walk->caller);
             }
-            return true;
+            // Wine's i386 KiUserCallbackDispatcher is described as if the code it
+            // interrupted had called it, so unwinding that takes an argument for
+            // the return address
+            BYTE code;
+            DWORD64 ret = walk->caller.r[dwarf_unwind_pc(walk->machine)];
+            if (walk->mode == MGW_UNWIND_CFI || ret == 0 ||
+                walk_read_memory(&memory, ret, &code, sizeof code)) {
+                return true;
+            }
+            break;
+        }
         case DWARF_UNWIND_END:
             if (walk->debug) {
                 OutputDebug("MGWHELP: unwind: cfi: end\n");
