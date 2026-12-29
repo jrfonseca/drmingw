@@ -75,18 +75,22 @@ Functions are compared without parameters or leading underscores; lines by file 
 
 # Stack walk probe
 
-`walkprobe.exe` runs an x86_64 program under a debugger, suspends its threads at random moments, and walks each stack twice: with mgwhelp's `StackWalk64`, and with `RtlVirtualUnwind`, the reference, which unwinds with `.pdata` alone, as exception handling does. It compares each frame's program counter and stack pointer. A walk that skips a caller usually still reaches the thread's start, so only the comparison finds it.
+`walkprobe.exe` runs a program under a debugger, suspends its threads at random moments, walks each stack with mgwhelp's `StackWalk64`, and compares the callers it finds with other ways of finding them. A walk that skips a caller usually still reaches the thread's start, so only a comparison finds it.
 
-The build makes it for x86_64, in `bin/`, and packages don't include it. Any program will do, preferably one busy in its own code for a while:
+The build makes it for x86_64 and i686, in `bin/`, each for programs of its own architecture, and packages don't include it. Any program will do, preferably one busy in its own code for a while:
 
 ```sh
 export WINEPREFIX=$PWD/build/probe/wine WINEDEBUG=-all
 wine build/x86_64-w64-mingw32-clang/bin/walkprobe.exe -t 45 -i 5 'C:\program\program.exe' arguments > walks.txt
 ```
 
-It stops the program after `-n` rounds of samples (1000) or `-t` seconds (60). `-i` is the average time between rounds, in milliseconds (10), and `-s` the seed for the times. Runs still differ from each other, as the program's own timing does. To use Microsoft's DbgHelp, set `WINEDLLOVERRIDES=dbghelp,dbgcore=n,b`: with only `n`, a program without its own `dbghelp.dll` doesn't start.
+With `-d <folder>`, it writes a minidump for the first example of each mismatch, up to 40 (see lldb below). It stops the program after `-n` rounds of samples (1000) or `-t` seconds (60). `-i` is the average time between rounds, in milliseconds (10), and `-s` the seed for the times. Runs still differ from each other, as the program's own timing does. To use Microsoft's DbgHelp, set `WINEDLLOVERRIDES=dbghelp,dbgcore=n,b`: with only `n`, a program without its own `dbghelp.dll` doesn't start.
 
-The report counts the walks of each class, groups those that aren't `ok` by the last function both walks agree on, and gives an example of each:
+The report counts each class, groups those that aren't `ok` by the function whose caller is in question, and gives an example of each.
+
+## x86_64
+
+The reference is `RtlVirtualUnwind`, which unwinds with `.pdata` alone, as exception handling does. Each walk is of one class:
 
 | Class | Meaning |
 |---|---|
@@ -101,4 +105,23 @@ To see why a walk differs, run it again with `MGWHELP_UNWIND=debug WINEDEBUG=-al
 
 - **The reference isn't always right:** it takes a function without `.pdata` for a leaf, whose return address is at the stack pointer, which isn't so in assembly such as `___chkstk_ms`.
 - **Threads that hadn't moved** since their last sample are skipped, so idle ones don't drown the others.
-- **i686** has no `.pdata`, so nothing to compare with.
+
+## i686
+
+There is no `.pdata`, so no reference. Instead, each frame of the walk is unwound again from the same registers by each of mgwhelp's ways alone (`MgwSetUnwindMode`): `cfi` (DWARF call frame information), `scan` (the frame pointer, or a stack scan) and `dbghelp`. The classes count frames: `scan/cfi differs` are those where the scan finds another caller than call frame information does.
+
+- **`scan/cfi`** tests the scan, which mgwhelp only uses where there's no call frame information, so these aren't wrong walks. The same frame counts again in each walk it's in.
+- **`dbghelp/cfi`** says how DbgHelp does without mgwhelp.
+- **`dbghelp/scan`** is for frames without call frame information. Each example's `mgwhelp` line says which of the two mgwhelp took: look at these first.
+- **`ok, other sp`** is the same caller with another stack pointer: functions that realign the stack, such as `main`, have a copy of their return address, and DbgHelp's stack pointer may be past the arguments.
+- **`walk short`** ended before the thread's start.
+
+Neither side is always right: call frame information can be wrong, notably in Wine's system call thunks.
+
+## lldb, as another opinion
+
+```sh
+tools/probe/walkdumps.py dumps $WINEPREFIX/drive_c/program
+```
+
+It walks the minidumps that `-d` wrote with llvm-mingw's lldb, and prints the frames from the one in question on, and the code up to it. lldb reads instructions where there's no unwind information, but it isn't a reference: without the function's start, as in stripped modules and in PDBs without debug information, it follows the frame pointer, and it takes some registers for frame pointers that aren't. Give it the program's folders, or it won't find the code. It takes about 40 s for 40 minidumps of Krita.

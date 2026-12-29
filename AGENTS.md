@@ -26,7 +26,7 @@ Supported build targets: `mingw64` (x86_64), `mingw32` (i686), and with Clang/ll
 | `ci/toolchain/` | CMake toolchain files: `{x86_64,i686}-w64-mingw32-gcc.cmake`, `{x86_64,i686,aarch64}-w64-mingw32-clang.cmake` |
 | `cmake/` | `CheckDependencies.cmake`, `FindWinDbg.cmake`, `StaticCRT.cmake`, `TargetArch.cmake` |
 | `ci/docker/` | Optional local Docker image (`winehq`), for `ci/build-docker.sh` |
-| `tools/probe/` | `probe.py`: probes `addr2line.exe` with random addresses in other programs' binaries, against `llvm-symbolizer`; `walkprobe.cpp`: samples other programs' x86_64 stacks, and compares mgwhelp's walks with `RtlVirtualUnwind`'s (see its `README.md`) |
+| `tools/probe/` | `probe.py`: probes `addr2line.exe` with random addresses in other programs' binaries, against `llvm-symbolizer`; `walkprobe.cpp`: samples other programs' stacks, and compares mgwhelp's walks with `RtlVirtualUnwind`'s on x86_64, and its ways of unwinding with each other on i686; `walkdumps.py`: walks that probe's minidumps with lldb (see its `README.md`) |
 
 ## Building
 

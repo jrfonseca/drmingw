@@ -24,12 +24,16 @@
  */
 
 /*
- * Probes stack walks in other programs: runs one under a debugger, suspends its
- * threads at random moments, walks each stack with mgwhelp's StackWalk64, and
- * again with RtlVirtualUnwind, and compares them, frame by frame.
+ * Probes stack walks in other programs: runs one of its own architecture under a
+ * debugger, suspends its threads at random moments, and walks each stack with
+ * mgwhelp's StackWalk64.
  *
- * RtlVirtualUnwind unwinds with .pdata alone, as exception handling does.  It
- * reads memory directly, so it's given copies of the stack and the modules.
+ * On x86_64, it compares each walk with RtlVirtualUnwind's, which unwinds with
+ * .pdata alone, as exception handling does.  It reads memory directly, so it's
+ * given copies of the stack and the modules.
+ *
+ * i686 has no .pdata, so there it unwinds each frame of the walk again, by each
+ * of mgwhelp's ways alone, and compares those.
  *
  * See tools/probe/README.md.
  */
@@ -49,11 +53,16 @@
 #include <winternl.h>
 #include <dbghelp.h>
 
+#include "mgwhelp.h"
+
 
 static const unsigned MAX_FRAMES = 512;
 
 // Zeros around the copy of the stack, for reads just outside it
 static const size_t STACK_SLACK = 65536;
+
+// One for the first example of each group, up to these
+static const size_t MAX_DUMPS = 40;
 
 
 struct Module {
@@ -61,10 +70,12 @@ struct Module {
     HANDLE hFile = nullptr;
     DWORD64 base = 0;
     DWORD size = 0;
+#ifdef _WIN64
     // Copied on first use
     BYTE *image = nullptr;
     const RUNTIME_FUNCTION *functions = nullptr;
     size_t function_count = 0;
+#endif
 };
 
 struct Thread {
@@ -78,17 +89,26 @@ struct Frame {
     DWORD64 sp;
 };
 
-enum RefEnd {
-    REF_COMPLETE, // reached the thread's start
-    REF_LOST,     // no .pdata to go on with
-};
-
 struct Group {
     unsigned count = 0;
     std::string example;
 };
 
+#ifdef _WIN64
+static const DWORD MACHINE = IMAGE_FILE_MACHINE_AMD64;
+#define CONTEXT_PC Rip
+#define CONTEXT_SP Rsp
+#define CONTEXT_FP Rbp
+#else
+static const DWORD MACHINE = IMAGE_FILE_MACHINE_I386;
+#define CONTEXT_PC Eip
+#define CONTEXT_SP Esp
+#define CONTEXT_FP Ebp
+#endif
+
 static HANDLE g_hProcess;
+static DWORD g_dwProcessId;
+static std::wstring g_dumpDir;
 static std::map<DWORD64, Module> g_modules;
 static std::map<DWORD, Thread> g_threads;
 
@@ -106,7 +126,7 @@ static bool
 readMemory(DWORD64 address, void *buffer, size_t size)
 {
     SIZE_T read = 0;
-    return ReadProcessMemory(g_hProcess, (LPCVOID)address, buffer, size, &read) && read == size;
+    return ReadProcessMemory(g_hProcess, (LPCVOID)(DWORD_PTR)address, buffer, size, &read) && read == size;
 }
 
 
@@ -127,10 +147,10 @@ addModule(HANDLE hFile, LPVOID lpBase)
 {
     Module module;
     module.hFile = hFile;
-    module.base = (DWORD64)lpBase;
+    module.base = (DWORD_PTR)lpBase;
 
     IMAGE_DOS_HEADER dos;
-    IMAGE_NT_HEADERS64 nt;
+    IMAGE_NT_HEADERS nt;
     if (readMemory(module.base, &dos, sizeof dos) &&
         readMemory(module.base + dos.e_lfanew, &nt, sizeof nt)) {
         module.size = nt.OptionalHeader.SizeOfImage;
@@ -158,20 +178,24 @@ addModule(HANDLE hFile, LPVOID lpBase)
 static void
 removeModule(LPVOID lpBase)
 {
-    auto it = g_modules.find((DWORD64)lpBase);
+    auto it = g_modules.find((DWORD_PTR)lpBase);
     if (it == g_modules.end()) {
         return;
     }
     SymUnloadModule64(g_hProcess, it->first);
+#ifdef _WIN64
     if (it->second.image) {
         VirtualFree(it->second.image, 0, MEM_RELEASE);
     }
+#endif
     if (it->second.hFile) {
         CloseHandle(it->second.hFile);
     }
     g_modules.erase(it);
 }
 
+
+#ifdef _WIN64
 
 static bool
 copyImage(Module &module)
@@ -228,6 +252,8 @@ findFunction(const Module &module, DWORD64 pc)
     return rva < it->EndAddress ? it : nullptr;
 }
 
+#endif
+
 
 static std::string
 describe(const Frame &frame, bool first)
@@ -259,22 +285,39 @@ describe(const Frame &frame, bool first)
 }
 
 
+static void
+initFrame(STACKFRAME64 *frame, const CONTEXT *context)
+{
+    memset(frame, 0, sizeof *frame);
+    frame->AddrPC.Offset = context->CONTEXT_PC;
+    frame->AddrPC.Mode = AddrModeFlat;
+    frame->AddrStack.Offset = context->CONTEXT_SP;
+    frame->AddrStack.Mode = AddrModeFlat;
+    frame->AddrFrame.Offset = context->CONTEXT_FP;
+    frame->AddrFrame.Mode = AddrModeFlat;
+}
+
+
+static bool
+stackWalk(HANDLE hThread, STACKFRAME64 *frame, CONTEXT *context)
+{
+    return StackWalk64(MACHINE, g_hProcess, hThread, frame, context, nullptr,
+                       SymFunctionTableAccess64, SymGetModuleBase64, nullptr);
+}
+
+
+// The registers of each frame go to contexts, if given
 static std::vector<Frame>
-walkOurs(HANDLE hThread, CONTEXT context)
+walkOurs(HANDLE hThread, CONTEXT context, std::vector<CONTEXT> *contexts)
 {
     std::vector<Frame> frames;
     STACKFRAME64 frame;
-    memset(&frame, 0, sizeof frame);
-    frame.AddrPC.Offset = context.Rip;
-    frame.AddrPC.Mode = AddrModeFlat;
-    frame.AddrStack.Offset = context.Rsp;
-    frame.AddrStack.Mode = AddrModeFlat;
-    frame.AddrFrame.Offset = context.Rbp;
-    frame.AddrFrame.Mode = AddrModeFlat;
-    while (frames.size() < MAX_FRAMES &&
-           StackWalk64(IMAGE_FILE_MACHINE_AMD64, g_hProcess, hThread, &frame, &context, nullptr,
-                       SymFunctionTableAccess64, SymGetModuleBase64, nullptr)) {
+    initFrame(&frame, &context);
+    while (frames.size() < MAX_FRAMES && stackWalk(hThread, &frame, &context)) {
         frames.push_back({frame.AddrPC.Offset, frame.AddrStack.Offset});
+        if (contexts) {
+            contexts->push_back(context);
+        }
     }
     return frames;
 }
@@ -288,7 +331,7 @@ public:
         : start(sp), size((size_t)(stack_base - sp)), buffer(size + 2 * STACK_SLACK)
     {
         ok = readMemory(start, buffer.data() + STACK_SLACK, size);
-        delta = (DWORD64)(buffer.data() + STACK_SLACK) - start;
+        delta = (DWORD_PTR)(buffer.data() + STACK_SLACK) - start;
     }
 
     // Whether the thread ran on since, despite being suspended
@@ -302,7 +345,7 @@ public:
     bool contains(DWORD64 address) const { return address - start < size; }
     bool containsLocal(DWORD64 address) const
     {
-        return address - (DWORD64)buffer.data() < buffer.size();
+        return address - (DWORD_PTR)buffer.data() < buffer.size();
     }
 
     bool ok;
@@ -315,6 +358,92 @@ private:
     std::vector<BYTE> buffer;
 };
 
+
+static DWORD64
+stackBase(HANDLE hThread)
+{
+    typedef LONG(WINAPI * PFN)(HANDLE, int, PVOID, ULONG, PULONG);
+    static const PFN pfn =
+        (PFN)GetProcAddress(GetModuleHandleW(L"ntdll"), "NtQueryInformationThread");
+    struct {
+        LONG ExitStatus;
+        PVOID TebBaseAddress;
+        PVOID ClientId[2];
+        ULONG_PTR AffinityMask;
+        LONG Priority;
+        LONG BasePriority;
+    } info;
+    NT_TIB tib;
+    if (!pfn || pfn(hThread, 0 /* ThreadBasicInformation */, &info, sizeof info, nullptr) < 0 ||
+        !readMemory((DWORD_PTR)info.TebBaseAddress, &tib, sizeof tib)) {
+        return 0;
+    }
+    return (DWORD_PTR)tib.StackBase;
+}
+
+
+// Named after the thread and the program counter in question, which
+// walkdumps.py reads
+static std::string
+writeDump(HANDLE hThread, DWORD64 pc)
+{
+    wchar_t name[64];
+    _snwprintf(name, _countof(name), L"\\%u-%lu-%llx.dmp", (unsigned)g_groups.size(),
+               GetThreadId(hThread), (unsigned long long)pc);
+    HANDLE hFile = CreateFileW((g_dumpDir + name).c_str(), GENERIC_WRITE, 0, nullptr,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return "    failed to create a minidump\n";
+    }
+    BOOL ok = MiniDumpWriteDump(g_hProcess, g_dwProcessId, hFile, MiniDumpNormal, nullptr, nullptr,
+                                nullptr);
+    CloseHandle(hFile);
+    char text[96];
+    snprintf(text, sizeof text, ok ? "    minidump: %ls\n" : "    failed to write %ls\n", name + 1);
+    return text;
+}
+
+
+// The function is the one whose caller is in question
+static void
+addGroup(const std::string &cls, std::string function, const std::string &example,
+         HANDLE hThread, DWORD64 pc)
+{
+    // Without the offset
+    size_t plus = function.rfind('+');
+    if (plus != std::string::npos) {
+        function.resize(plus);
+    }
+    Group &group = g_groups[cls + "  " + function];
+    if (group.count++ == 0) {
+        group.example = example;
+        if (!g_dumpDir.empty() && g_groups.size() <= MAX_DUMPS) {
+            group.example += writeDump(hThread, pc);
+        }
+    }
+}
+
+
+#ifndef _WIN64
+
+static void
+setUnwindMode(DWORD mode)
+{
+    typedef void(WINAPI * PFN)(DWORD);
+    static const PFN pfn =
+        (PFN)GetProcAddress(GetModuleHandleW(L"mgwhelp"), "MgwSetUnwindMode");
+    pfn(mode);
+}
+
+#endif
+
+
+#ifdef _WIN64
+
+enum RefEnd {
+    REF_COMPLETE, // reached the thread's start
+    REF_LOST,     // no .pdata to go on with
+};
 
 static std::vector<Frame>
 walkReference(CONTEXT context, const StackCopy &stack, RefEnd *end)
@@ -401,7 +530,8 @@ formatWalks(const std::vector<Frame> &ours, const std::vector<Frame> &ref, size_
 
 
 static void
-compareWalks(const std::vector<Frame> &ours, const std::vector<Frame> &ref, RefEnd end)
+compareWalks(HANDLE hThread, const std::vector<Frame> &ours, const std::vector<Frame> &ref,
+             RefEnd end)
 {
     size_t common = 0;
     while (common < ours.size() && common < ref.size() && ours[common].pc == ref[common].pc &&
@@ -424,69 +554,19 @@ compareWalks(const std::vector<Frame> &ours, const std::vector<Frame> &ref, RefE
         return;
     }
 
-    // By the function that was unwound differently, without the offset
+    // By the function that was unwound differently
     std::string from = common ? describe(ours[common - 1], common == 1) : "(first frame)";
-    size_t plus = from.rfind('+');
-    Group &group = g_groups[std::string(cls) + "  " + from.substr(0, plus)];
-    if (group.count++ == 0) {
-        group.example = formatWalks(ours, ref, common);
-    }
-}
-
-
-static DWORD64
-stackBase(HANDLE hThread)
-{
-    typedef LONG(WINAPI * PFN)(HANDLE, int, PVOID, ULONG, PULONG);
-    static const PFN pfn =
-        (PFN)GetProcAddress(GetModuleHandleW(L"ntdll"), "NtQueryInformationThread");
-    struct {
-        LONG ExitStatus;
-        PVOID TebBaseAddress;
-        PVOID ClientId[2];
-        ULONG_PTR AffinityMask;
-        LONG Priority;
-        LONG BasePriority;
-    } info;
-    NT_TIB tib;
-    if (!pfn || pfn(hThread, 0 /* ThreadBasicInformation */, &info, sizeof info, nullptr) < 0 ||
-        !readMemory((DWORD64)info.TebBaseAddress, &tib, sizeof tib)) {
-        return 0;
-    }
-    return (DWORD64)tib.StackBase;
+    addGroup(cls, from, formatWalks(ours, ref, common), hThread,
+             common ? ours[common - 1].pc : ref[0].pc);
 }
 
 
 static void
-sampleThread(Thread &thread)
+compareThread(HANDLE hThread, const CONTEXT &context, const StackCopy &stack)
 {
-    CONTEXT context;
-    memset(&context, 0, sizeof context);
-    context.ContextFlags = CONTEXT_FULL;
-    if (!GetThreadContext(thread.hThread, &context)) {
-        return;
-    }
-    if (context.Rip == thread.last_pc && context.Rsp == thread.last_sp) {
-        ++g_unchanged;
-        return;
-    }
-    thread.last_pc = context.Rip;
-    thread.last_sp = context.Rsp;
-
-    DWORD64 base = stackBase(thread.hThread);
-    if (context.Rsp >= base || base - context.Rsp > 256ULL * 1024 * 1024) {
-        ++g_other_stack;
-        return;
-    }
-    StackCopy stack(context.Rsp, base);
-    if (!stack.ok) {
-        ++g_other_stack;
-        return;
-    }
-
     RefEnd end;
     std::vector<Frame> ref = walkReference(context, stack, &end);
-    std::vector<Frame> ours = walkOurs(thread.hThread, context);
+    std::vector<Frame> ours = walkOurs(hThread, context, nullptr);
     if (stack.changed()) {
         ++g_moved;
         return;
@@ -498,7 +578,153 @@ sampleThread(Thread &thread)
             g_walked_modules.insert(module->name);
         }
     }
-    compareWalks(ours, ref, end);
+    compareWalks(hThread, ours, ref, end);
+}
+
+#else
+
+// The caller of the frame with the given registers, found by one way alone
+static bool
+unwindFrame(HANDLE hThread, CONTEXT context, DWORD mode, Frame *caller)
+{
+    // Always the same, so that mgwhelp frees the walk before
+    static STACKFRAME64 frame;
+    setUnwindMode(mode);
+    initFrame(&frame, &context);
+    bool ok = stackWalk(hThread, &frame, &context) && stackWalk(hThread, &frame, &context) &&
+              frame.AddrPC.Offset != 0;
+    setUnwindMode(MGW_UNWIND_DEFAULT);
+    *caller = {frame.AddrPC.Offset, frame.AddrStack.Offset};
+    return ok;
+}
+
+
+static std::string
+formatCaller(const char *how, bool ok, const Frame &caller)
+{
+    char buffer[128];
+    if (!ok) {
+        snprintf(buffer, sizeof buffer, "      %-8s none\n", how);
+        return buffer;
+    }
+    snprintf(buffer, sizeof buffer, "      %-8s pc=%08lx sp=%08lx  ", how, (DWORD)caller.pc,
+             (DWORD)caller.sp);
+    return buffer + describe(caller, false) + "\n";
+}
+
+
+static void
+compareThread(HANDLE hThread, const CONTEXT &context, const StackCopy &stack)
+{
+    std::vector<CONTEXT> contexts;
+    std::vector<Frame> frames = walkOurs(hThread, context, &contexts);
+
+    struct Callers {
+        Frame cfi, scan, dbghelp;
+        bool has_cfi, has_scan, has_dbghelp;
+    };
+    std::vector<Callers> all(frames.size());
+    for (size_t i = 0; i < frames.size(); ++i) {
+        Callers &c = all[i];
+        if (i) {
+            // These walks take it for the first frame, but it's in a call, where
+            // unwind information differs from where the call returns
+            --contexts[i].Eip;
+        }
+        c.has_cfi = unwindFrame(hThread, contexts[i], MGW_UNWIND_CFI, &c.cfi);
+        c.has_scan = unwindFrame(hThread, contexts[i], MGW_UNWIND_SCAN, &c.scan);
+        c.has_dbghelp = unwindFrame(hThread, contexts[i], MGW_UNWIND_DBGHELP, &c.dbghelp);
+    }
+    if (stack.changed()) {
+        ++g_moved;
+        return;
+    }
+    ++g_walks;
+    g_frames += frames.size();
+
+    for (size_t i = 0; i < frames.size(); ++i) {
+        const Callers &c = all[i];
+        if (Module *module = findModule(frames[i].pc)) {
+            g_walked_modules.insert(module->name);
+        }
+        bool last = i + 1 == frames.size();
+        auto check = [&](const std::string &pair, bool has, const Frame &caller,
+                         const Frame &reference) {
+            // Functions that realign the stack have a copy of their return
+            // address, and DbgHelp's stack pointer may be past the arguments
+            const char *result = !has                         ? "none"
+                                 : caller.pc != reference.pc ? "differs"
+                                 : caller.sp != reference.sp ? "ok, other sp"
+                                                             : "ok";
+            std::string cls = pair + " " + result;
+            ++g_classes[cls];
+            if (strncmp(result, "ok", 2) == 0) {
+                return;
+            }
+            char buffer[128];
+            snprintf(buffer, sizeof buffer, "    %3u  pc=%08lx sp=%08lx  ", (unsigned)i,
+                     (DWORD)frames[i].pc, (DWORD)frames[i].sp);
+            std::string text = buffer + describe(frames[i], i == 0) + "\n";
+            text += formatCaller("cfi", c.has_cfi, c.cfi);
+            text += formatCaller("scan", c.has_scan, c.scan);
+            text += formatCaller("dbghelp", c.has_dbghelp, c.dbghelp);
+            text += last ? "      mgwhelp  end\n" : formatCaller("mgwhelp", true, frames[i + 1]);
+            addGroup(cls, describe(frames[i], i == 0), text, hThread, frames[i].pc);
+        };
+        if (c.has_cfi) {
+            check("scan/cfi", c.has_scan, c.scan, c.cfi);
+            check("dbghelp/cfi", c.has_dbghelp, c.dbghelp, c.cfi);
+        } else if (c.has_scan && !last) {
+            check("dbghelp/scan", c.has_dbghelp, c.dbghelp, c.scan);
+        }
+    }
+
+    // The thread's first function is just below the end of its stack
+    const Frame &last = frames.empty() ? Frame{context.Eip, context.Esp} : frames.back();
+    bool complete = stackBase(hThread) - last.sp < 1024;
+    ++g_classes[complete ? "walk complete" : "walk short"];
+    if (!complete) {
+        std::string text;
+        for (size_t i = frames.size() > 5 ? frames.size() - 5 : 0; i < frames.size(); ++i) {
+            char buffer[128];
+            snprintf(buffer, sizeof buffer, "    %3u  pc=%08lx sp=%08lx  ", (unsigned)i,
+                     (DWORD)frames[i].pc, (DWORD)frames[i].sp);
+            text += buffer + describe(frames[i], i == 0) + "\n";
+        }
+        addGroup("walk short", describe(last, frames.size() < 2), text, hThread, last.pc);
+    }
+}
+
+#endif
+
+
+static void
+sampleThread(Thread &thread)
+{
+    CONTEXT context;
+    memset(&context, 0, sizeof context);
+    context.ContextFlags = CONTEXT_FULL;
+    if (!GetThreadContext(thread.hThread, &context)) {
+        return;
+    }
+    if (context.CONTEXT_PC == thread.last_pc && context.CONTEXT_SP == thread.last_sp) {
+        ++g_unchanged;
+        return;
+    }
+    thread.last_pc = context.CONTEXT_PC;
+    thread.last_sp = context.CONTEXT_SP;
+
+    DWORD64 base = stackBase(thread.hThread);
+    if (context.CONTEXT_SP >= base || base - context.CONTEXT_SP > 256ULL * 1024 * 1024) {
+        ++g_other_stack;
+        return;
+    }
+    StackCopy stack(context.CONTEXT_SP, base);
+    if (!stack.ok) {
+        ++g_other_stack;
+        return;
+    }
+    compareThread(thread.hThread, context, stack);
 }
 
 
@@ -529,8 +755,7 @@ report(unsigned rounds)
            g_unchanged, g_other_stack, g_moved);
     printf("classes:\n");
     for (const auto &entry : g_classes) {
-        printf("  %-10s %7u  %5.1f%%\n", entry.first.c_str(), entry.second,
-               100.0 * entry.second / g_walks);
+        printf("  %-26s %7u\n", entry.first.c_str(), entry.second);
     }
 
     std::vector<std::pair<std::string, Group>> groups(g_groups.begin(), g_groups.end());
@@ -539,7 +764,7 @@ report(unsigned rounds)
                         const std::pair<std::string, Group> &b) {
                          return a.second.count > b.second.count;
                      });
-    printf("\nnot ok, by the last function whose caller both should agree on:\n");
+    printf("\nnot ok, by the function whose caller is in question:\n");
     for (const auto &entry : groups) {
         printf("%6u  %s\n", entry.second.count, entry.first.c_str());
     }
@@ -557,7 +782,8 @@ usage(void)
                     "  -n ROUNDS    stop after this many rounds of samples (default: 1000)\n"
                     "  -t SECONDS   stop after this long (default: 60)\n"
                     "  -i MS        average time between rounds (default: 10)\n"
-                    "  -s SEED      random seed for the times (default: 1)\n");
+                    "  -s SEED      random seed for the times (default: 1)\n"
+                    "  -d FOLDER    write a minidump for an example of each mismatch\n");
     exit(2);
 }
 
@@ -605,6 +831,9 @@ wmain(int argc, wchar_t **argv)
         case L's':
             seed = value;
             break;
+        case L'd':
+            g_dumpDir = argv[arg + 1];
+            break;
         default:
             usage();
         }
@@ -628,10 +857,14 @@ wmain(int argc, wchar_t **argv)
         return 1;
     }
     g_hProcess = pi.hProcess;
+    g_dwProcessId = pi.dwProcessId;
 
     BOOL wow64 = FALSE;
-    if (IsWow64Process(g_hProcess, &wow64) && wow64) {
-        fprintf(stderr, "walkprobe: error: only x86_64 programs are supported\n");
+    BOOL self_wow64 = FALSE;
+    IsWow64Process(g_hProcess, &wow64);
+    IsWow64Process(GetCurrentProcess(), &self_wow64);
+    if (wow64 != self_wow64) {
+        fprintf(stderr, "walkprobe: error: the program is of another architecture\n");
         TerminateProcess(g_hProcess, 1);
         return 1;
     }
