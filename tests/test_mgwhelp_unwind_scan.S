@@ -162,6 +162,46 @@ BEGIN(fp_hotpatch)
     popl %ebp
     ret
 
+// Realign the stack, as GCC does, with a copy of the return address below the
+// aligned address.  The second calls a function that hides the frame pointer.
+#define REALIGNED(name, callee) \
+BEGIN(name) \
+    leal 4(%esp), %ecx; \
+    andl $-16, %esp; \
+    pushl -4(%ecx); \
+    pushl %ebp; \
+    movl %esp, %ebp; \
+    pushl %ecx; \
+    subl $4, %esp; \
+    call SYM(callee); \
+    addl $4, %esp; \
+    popl %ecx; \
+    popl %ebp; \
+    leal -4(%ecx), %esp; \
+    ret
+REALIGNED(realigned, unwind_callback)
+REALIGNED(realigned_nofp, scan_nofp)
+
+// Returns to the same address twice in a few words too, but in frames of its own
+BEGIN(recursive_caller)
+    pushl %ebx
+    movl $3, %ebx
+    call SYM(recursive)
+    popl %ebx
+    ret
+
+BEGIN(recursive)
+    pushl %eax
+    decl %ebx
+    jz 1f
+    call SYM(recursive)
+    popl %eax
+    ret
+1:
+    call SYM(unwind_callback)
+    popl %eax
+    ret
+
 // Its return address is past the words a scan reads, 16 KB here, so the walk
 // ends there.  The frame is zeroed, so that no word a scan reads is one, and
 // doesn't end on a page boundary, so that neither does the scan.
@@ -316,6 +356,45 @@ BEGIN(fp_hotpatch)
     call SYM(unwind_callback)
     movq %rbp, %rsp
     popq %rbp
+    ret
+
+#define REALIGNED(name, callee) \
+BEGIN(name) \
+    leaq 8(%rsp), %r10; \
+    andq $-32, %rsp; \
+    pushq -8(%r10); \
+    pushq %rbp; \
+    movq %rsp, %rbp; \
+    pushq %r10; \
+    subq $40, %rsp; \
+    call SYM(callee); \
+    addq $40, %rsp; \
+    popq %r10; \
+    popq %rbp; \
+    leaq -8(%r10), %rsp; \
+    ret
+REALIGNED(realigned, unwind_callback)
+REALIGNED(realigned_nofp, scan_nofp)
+
+BEGIN(recursive_caller)
+    pushq %rbx
+    movl $3, %ebx
+    call SYM(recursive)
+    popq %rbx
+    ret
+
+BEGIN(recursive)
+    pushq %rax
+    decl %ebx
+    jz 1f
+    call SYM(recursive)
+    popq %rax
+    ret
+1:
+    subq $32, %rsp
+    call SYM(unwind_callback)
+    addq $32, %rsp
+    popq %rax
     ret
 
 // Past 32 KB here

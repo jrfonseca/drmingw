@@ -97,6 +97,9 @@ void scan_stale_caller(void);
 void fpo_outer(void);
 void thunk_caller(void);
 void fp_hotpatch(void);
+void realigned(void);
+void realigned_nofp(void);
+void recursive_caller(void);
 void scan_limit(void);
 void import_thunk(void);
 void import_thunk_return(void);
@@ -695,6 +698,10 @@ main(int argc, char **argv)
     testScan("fpo", fpo_outer, {"fpo_inner", "fpo_outer"});
     testScan("thunk", thunk_caller, {"thunked", "thunk_caller"});
     testScan("fp_hotpatch", fp_hotpatch, {"fp_hotpatch"});
+    testScan("realigned", realigned, {"realigned"});
+    testScan("realigned_nofp", realigned_nofp, {"scan_nofp", "realigned_nofp"});
+    testScan("recursive", recursive_caller,
+             {"recursive", "recursive", "recursive", "recursive_caller"});
     run_scan_limit();
     run_scan_end();
     // The call before the return address is to the thunk, not to where it jumps

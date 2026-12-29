@@ -314,9 +314,47 @@ has_frame_pointer_prologue(const scan_unwind_env *env, const callee_info *callee
 }
 
 
+// A function that realigns the stack pushes a copy of its return address just
+// below the aligned address, for debuggers' sake, which leaves the original
+// less than the alignment above it
+static DWORD64
+original_slot(const scan_unwind_env *env, const callee_info *callee, DWORD64 slot, DWORD64 ret)
+{
+    static const DWORD64 MAX_ALIGNMENT = 32;
+
+    // Recursion leaves the same address in several frames
+    scan_unwind_function function;
+    if (callee->has_function && env->function(env->ctx, ret - 1, &function) &&
+        function.start == callee->function.start) {
+        return slot;
+    }
+
+    unsigned w = word_size(env);
+    DWORD64 aligned = slot + w;
+    DWORD64 alignment = aligned & (~aligned + 1);
+    if (alignment < 16) {
+        return slot;
+    }
+    if (alignment > MAX_ALIGNMENT) {
+        alignment = MAX_ALIGNMENT;
+    }
+    for (DWORD64 other = aligned; other < aligned + alignment; other += w) {
+        DWORD64 value;
+        if ((env->stack_base > slot && other >= env->stack_base) ||
+            !read_word(env, other, &value)) {
+            break;
+        }
+        if (value == ret) {
+            return other;
+        }
+    }
+    return slot;
+}
+
+
 static dwarf_unwind_result
-take(const scan_unwind_env *env, const dwarf_unwind_regs *regs, dwarf_unwind_regs *caller,
-     DWORD64 slot, DWORD64 ret, const char *how)
+take(const scan_unwind_env *env, const callee_info *callee, const dwarf_unwind_regs *regs,
+     dwarf_unwind_regs *caller, DWORD64 slot, DWORD64 ret, const char *how)
 {
     dwarf_unwind_machine machine = env->target->machine;
     unsigned sp = dwarf_unwind_sp(machine);
@@ -330,6 +368,8 @@ take(const scan_unwind_env *env, const dwarf_unwind_regs *regs, dwarf_unwind_reg
         // The frame pointer's caller's value is below the return address
         fp_valid = read_word(env, frame, &frame);
     }
+
+    slot = original_slot(env, callee, slot, ret);
 
     ZeroMemory(caller, sizeof *caller);
     caller->r[pc] = ret;
@@ -395,7 +435,7 @@ scan_unwind_step(const scan_unwind_env *env, DWORD64 address, const dwarf_unwind
         DWORD64 ret;
         if (read_word(env, stack, &ret) &&
             check_candidate(env, &callee, stack, ret) != CANDIDATE_NONE) {
-            return take(env, regs, caller, stack, ret, "leaf");
+            return take(env, &callee, regs, caller, stack, ret, "leaf");
         }
     }
 
@@ -410,7 +450,7 @@ scan_unwind_step(const scan_unwind_env *env, DWORD64 address, const dwarf_unwind
             candidate_kind kind = check_candidate(env, &callee, frame + w, ret);
             if (kind == CANDIDATE_CONFIRMED ||
                 (kind != CANDIDATE_NONE && has_frame_pointer_prologue(env, &callee))) {
-                return take(env, regs, caller, frame + w, ret, "frame pointer");
+                return take(env, &callee, regs, caller, frame + w, ret, "frame pointer");
             }
         }
     }
@@ -456,7 +496,8 @@ scan_unwind_step(const scan_unwind_env *env, DWORD64 address, const dwarf_unwind
 
     for (int kind = CANDIDATE_CONFIRMED; kind > CANDIDATE_NONE; --kind) {
         if (found[kind]) {
-            return take(env, regs, caller, first[kind], first_ret[kind], candidate_names[kind]);
+            return take(env, &callee, regs, caller, first[kind], first_ret[kind],
+                        candidate_names[kind]);
         }
     }
 
