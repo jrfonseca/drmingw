@@ -3,10 +3,17 @@
 # from the sources alone.
 name: codeql
 
-# Every push, like build.yml, as changes reach main by fast-forwarding a
-# branch that has passed.
+# Every push (but the bots'), like build.yml, as changes reach main by
+# fast-forwarding a branch that has passed.
 on:
   push:
+    # Their PRs already run this
+    branches-ignore:
+    - 'dependabot/**'
+    - 'renovate/**'
+    # Otherwise, with only branches above, tags would be ignored
+    tags:
+    - '**'
   pull_request:
   schedule:
   - cron: '0 0 * * 1' # weekly

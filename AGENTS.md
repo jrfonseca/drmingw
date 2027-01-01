@@ -169,13 +169,13 @@ python3 tests/check_dynamic_linkage.py --objdump=x86_64-w64-mingw32-objdump --va
 Workflows:
 
 - `build.yml`: lint, build and test, release. Described below.
-- `codeql.yml`: CodeQL on every push, pull requests and weekly. C/C++ is analyzed from a traced x86_64 MinGW GCC build, with `thirdparty/` built before tracing starts so that only our code is analyzed; Python and Actions need no build. It replaces the repository's default setup, which must stay off.
+- `codeql.yml`: CodeQL on the same pushes and pull requests as `build.yml`, and weekly. C/C++ is analyzed from a traced x86_64 MinGW GCC build, with `thirdparty/` built before tracing starts so that only our code is analyzed; Python and Actions need no build. It replaces the repository's default setup, which must stay off.
 - `renovate.yml`: monthly, opens PRs for new release tags of zlib, libdwarf and zstd (`renovate.json`). It also updates the niXman MinGW, llvm-mingw and Ninja releases that `ci/dependencies.ps1` and `ci/dependencies-clang.sh` pin, with their checksums, by regular expressions that match those files' lines: change both together. NSIS and DbgHelp are updated by hand. Its submodule updater needs every submodule to stay `shallow = true` in `.gitmodules`.
 - Dependabot (`.github/dependabot.yml`) bumps GitHub Actions and pre-commit hooks monthly. `dependabot-auto-merge.yml` auto-merges its PRs (squash) once the checks required by the `main` ruleset pass, unless one includes a major version update. Repository admins bypass that ruleset, so pushing straight to `main` still works.
 
 `build.yml`:
 
-- **Triggers:** every push (any branch), every pull request, and a monthly schedule.
+- **Triggers:** every push (any branch but Dependabot's and Renovate's, whose pull requests already run it), every pull request, and a monthly schedule.
 - **Concurrency:** grouped by workflow and ref, with `cancel-in-progress: true`. Tags each get their own group, so a later push can't cancel a release.
 - **Jobs:** `checks` runs `pre-commit run --all-files` without the style hooks (see Code style). `apps-native` (Windows x64 and Windows 11 Arm) and `apps-cross-gcc` / `apps-cross-clang` (Ubuntu) build the test apps and upload them. `build-native` (Windows), `build-native-arm64` (Windows 11 Arm, llvm-mingw), `build-cross-gcc` and `build-cross-clang` download every app build and test the debugger against all of them.
 - **Coverage:** only `build-native (mingw64)` uploads to Codecov (`codecov.yml`, status checks informational only). gcovr's shared options (branch exclusions, `downloads/`) are in `gcovr.cfg`, which gcovr reads when run from the repository root, as `ci/common.sh` and `ci/build.ps1` do.
